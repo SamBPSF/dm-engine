@@ -1508,8 +1508,8 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"") -> tuple[bytes, s
     wanted = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
     models = ([wanted] if wanted else []) + [m for m in GEMINI_MODELS if m != wanted]
     parts = [{"text": prompt}]
-    if plan:
-        parts.append({"inline_data": {"mime_type": "image/png", "data": base64.b64encode(plan).decode()}})
+    if plan:                                                 # the picture to restyle goes first
+        parts.insert(0, {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(plan).decode()}})
     ask = {"contents": [{"parts": parts}]}
     shaped = dict(ask, generationConfig={"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}})
     said = []
@@ -1549,7 +1549,8 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"") -> tuple[bytes, s
 
 
 def _art_prompt(campaign: str, m: dict, scene: str) -> str:
-    """What to ask the painter for: the place, its mood, and roughly where its features are."""
+    """What to ask the painter for. With a floor plan to hand over, it is asked to restyle that picture where
+    it stands, which holds a layout far better than being told where things go."""
     notes = _get(campaign, "setting", "notes") or {}
     w, h, things, blocks = m["width"], m["height"], [], []
     for i, f in enumerate(m.get("features", [])[:14]):
@@ -1561,20 +1562,22 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
         if i < len(PLAN_COLOURS):
             blocks.append(f"the {PLAN_COLOURS[i][0]} block is {what}")
     mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
+    place = (f"The place: {scene.strip()[:300] or 'the room its contents suggest'}. "
+             + (f"World and mood: {mood}. " if mood else ""))
+    never = ("The picture shows only the floor, from edge to edge: the walls of the place lie just outside it "
+             "and are not drawn. No people, no creatures, no tokens, no grid lines, no writing, no labels, no "
+             "border and no compass.")
+    if blocks:
+        return ("Restyle the attached picture as a hand-painted top-down battle map for a tabletop roleplaying "
+                "game, seen from directly overhead, with soft light and clear shapes. Keep its composition "
+                "exactly as it is: do not move, resize, rotate, add or remove anything. Each flat coloured "
+                "block becomes the thing named for it, drawn inside the block's outline and filling it, no "
+                "larger and no smaller: " + "; ".join(blocks) + ". Everything grey is bare floor: paint it as "
+                "the floor of the place and put no objects on it. " + place + never)
     return ("A top-down battle map for a tabletop roleplaying game, seen from directly overhead, hand-painted, "
-            "with soft light and clear shapes. "
-            f"The place: {scene.strip()[:300] or 'the room its contents suggest'}. "
-            + (f"World and mood: {mood}. " if mood else "")
+            "with soft light and clear shapes. " + place
             + f"The floor is {w * 5} feet wide and {h * 5} feet deep, in the proportions {w} by {h}. "
-            + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "")
-            + ("The attached picture is the floor plan seen from above, with one flat coloured block for each "
-               "thing on a plain grey floor: " + "; ".join(blocks) + ". Paint the finished map over this plan in "
-               "the same proportions. Put each thing exactly where its block is, at the block's size and shape, "
-               "and paint plain floor everywhere that is grey. Do not show the coloured blocks themselves. "
-               if blocks else "")
-            + "The picture shows only the floor, from edge to edge: the walls of the place lie just outside it "
-              "and are not drawn. No people, no creatures, no tokens, no grid lines, no writing, no labels, no "
-              "border and no compass.")
+            + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "") + never)
 
 
 def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:

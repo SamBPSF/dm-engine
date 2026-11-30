@@ -1063,8 +1063,11 @@ assert plan[:8] == b"\x89PNG\r\n\x1a\n" and plan[12:16] == b"IHDR"
 assert int.from_bytes(plan[16:20], "big") * 9 == int.from_bytes(plan[20:24], "big") * 14
 assert "the red block is Crates" in prompt and "the blue block is Steps" in prompt and "walls" in prompt
 assert done["painted"] and done["model"] == "test-model" and aspect == "3:2"
-assert "wet stone quay" in prompt and "Crates (middle centre)" in prompt and "Steps (bottom right)" in prompt
-assert "70 feet wide" in prompt and "No people" in prompt and "test-key" not in prompt
+assert prompt.startswith("Restyle the attached picture") and "do not move, resize" in prompt
+assert "wet stone quay" in prompt and "No people" in prompt and "test-key" not in prompt
+# a map with no features has no plan to restyle: the place is described in words instead
+bare = g._art_prompt(PM, {"width": 6, "height": 4, "features": []}, "a bare cellar")
+assert "Restyle" not in bare and "30 feet wide" in bare and "a bare cellar" in bare and "No people" in bare
 art = g._get(PM, "map", "map")["art"]["file"]
 assert re.fullmatch(r"[0-9a-f]{32}\.png", art) and open(os.path.join(g.ART_DIR, art), "rb").read() == b"\x89PNG fake"
 svg = g.map_view(PM)["svg"]
