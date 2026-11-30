@@ -228,8 +228,8 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
     """Have the battle map painted: Gemini paints the place under the grid, once per fight. Call it after
     set_battle_map and before map_view, with `scene`: one line on what the place looks like, for example
     'candlelit auction room of a decaying chateau, night'. It takes up to half a minute. remove=True takes
-    the painting away. Leave `model` empty: 'pro' asks for Gemini's slower, dearer painter and is only for
-    when the player asks for it."""
+    the painting away. Leave `model` empty: 'fast' asks for Gemini's quicker, cheaper painter, which keeps
+    less closely to the map's layout, and is only for when the player asks for it."""
     return _run(engine.map_art, campaign, scene, remove, model)
 
 

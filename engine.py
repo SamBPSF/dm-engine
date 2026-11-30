@@ -1455,8 +1455,19 @@ def battle_map(campaign: str) -> dict:
 
 
 ART_DIR = os.path.join(DATA_DIR, "art")
-GEMINI_MODELS = ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image")
-GEMINI_PRO_MODELS = ("gemini-3-pro-image", "gemini-3-pro-image-preview")   # slower and dearer; asked for as "pro"
+# Two painters. Pro keeps every feature on its squares at its size, takes about 13 seconds and costs about
+# three times as much; fast is quicker and cheaper but lets small things grow and drift. Pro is the default.
+GEMINI_PRO_MODELS = ("gemini-3-pro-image", "gemini-3-pro-image-preview")
+GEMINI_FAST_MODELS = ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image")
+
+
+def _painter_models(model: str = "") -> list[str]:
+    """The models to try, in order: "pro" (the default), "fast", or a model's own name first. The setting
+    GEMINI_IMAGE_MODEL changes the default. The others stand behind the first choice in case it is refused."""
+    wanted = (model or os.environ.get("GEMINI_IMAGE_MODEL", "") or "pro").strip()
+    first = (list(GEMINI_PRO_MODELS) if wanted.lower() == "pro" else
+             list(GEMINI_FAST_MODELS) if wanted.lower() == "fast" else [wanted])
+    return first + [m for m in GEMINI_PRO_MODELS + GEMINI_FAST_MODELS if m not in first]
 
 
 def _public_base() -> str:
@@ -1523,9 +1534,7 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"", model: str = "") 
                         + (f"It can see these variables with a similar name: {', '.join(near)}." if near else
                            "It can see no variable with GEMINI or GOOGLE in its name: the variable may be on "
                            "another service, project or environment, or not yet deployed."))
-    wanted = (model or os.environ.get("GEMINI_IMAGE_MODEL", "")).strip()
-    first = list(GEMINI_PRO_MODELS) if wanted.lower() == "pro" else [wanted] if wanted else []
-    models = first + [m for m in GEMINI_MODELS if m not in first]       # the usual ones stand behind any choice
+    models = _painter_models(model)
     parts = [{"text": prompt}]
     if plan:                                                 # the picture to restyle goes first
         parts.insert(0, {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(plan).decode()}})
@@ -1591,7 +1600,9 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
                 "game, seen from directly overhead, with soft light and clear shapes. Keep its composition "
                 "exactly as it is: do not move, resize, rotate, add or remove anything. Each flat coloured "
                 "block becomes the thing named for it, drawn inside the block's outline and filling it, no "
-                "larger and no smaller: " + "; ".join(blocks) + ". Everything grey is bare floor: paint it as "
+                "larger and no smaller: " + "; ".join(blocks) + ". The blocks' colours are only labels to tell them "
+                "apart: none of those colours belongs in the painting, and each thing is painted in its own "
+                "natural material and colour, in keeping with the place. Everything grey is bare floor: paint it as "
                 "the floor of the place and put no objects on it. " + place + never)
     return ("A top-down battle map for a tabletop roleplaying game, seen from directly overhead, hand-painted, "
             "with soft light and clear shapes. " + place

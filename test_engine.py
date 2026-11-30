@@ -1064,6 +1064,11 @@ assert int.from_bytes(plan[16:20], "big") * 9 == int.from_bytes(plan[20:24], "bi
 assert "the red block is Crates" in prompt and "the blue block is Steps" in prompt and "walls" in prompt
 assert done["painted"] and done["model"] == "test-model" and aspect == "3:2"
 assert prompt.startswith("Restyle the attached picture") and "do not move, resize" in prompt
+assert "colours are only labels" in prompt                             # the plan's colours stay out of the painting
+# Pro paints unless told otherwise; "fast" or a model's own name goes first, with the others behind it
+assert g._painter_models()[0] == "gemini-3-pro-image" and g._painter_models("fast")[0] == "gemini-3.1-flash-image"
+assert g._painter_models("some-model")[0] == "some-model" and "gemini-3-pro-image" in g._painter_models("fast")
+assert len(set(g._painter_models("fast"))) == len(g._painter_models("fast")) == 5
 assert "wet stone quay" in prompt and "No people" in prompt and "test-key" not in prompt
 # a map with no features has no plan to restyle: the place is described in words instead
 bare = g._art_prompt(PM, {"width": 6, "height": 4, "features": []}, "a bare cellar")
