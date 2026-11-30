@@ -1119,6 +1119,9 @@ long_one = labels("The Clockwork Executioner")[0]
 assert not long_one.startswith("The") and long_one.replace("- ", "") == "Executioner"
 assert labels("Mara Ellery", "Brannoch") == ["Mara", "Bran- noch"]                           # people, as before
 assert labels("The Bone Warden", "The Bone Archer") == ["Warden", "Archer"]
+# sharing only "The" does not make two things one kind: each keeps the name it would have alone
+assert labels("The Bone Warden", "The Grave Colossus", "The Barrow Wyrm") == ["Bone Warden", "Grave Colossus", "Barrow Wyrm"]
+assert labels("The Bone Warden", "Bone Golem", "A Pale Visitor") == ["Warden", "Golem", "Pale Visitor"]
 
 # painted tokens: one small portrait per kind of combatant, shared by its fellows and drawn in the token
 TA = "token-art"

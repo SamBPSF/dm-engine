@@ -1332,13 +1332,20 @@ def _map_labels(tokens: list[dict]) -> None:
     letter ("Tin Swordsman A" -> Swordsman / A). A group whose names differ only by the letter keeps its
     last word ("Crypt Ghoul A" -> Ghoul / A), and a described thing loses its article ("The Bone Warden" ->
     Bone / Warden, or its last word when those are long). An entity's own map_label wins."""
-    words = {id(t): [w for w in t["name"].replace(",", " ").split()] or ["?"] for t in tokens}
+    def bare(name: str) -> tuple[list[str], bool]:
+        """A name's words without a leading article, and whether it had one. The article comes off first:
+        "The Bone Warden" and "The Grave Colossus" share nothing but "The", and are not two of a kind."""
+        ws = name.replace(",", " ").split() or ["?"]
+        the = len(ws) > 1 and ws[0].lower() in ("the", "a", "an")
+        return (ws[1:] if the else ws), the
+
+    words = {id(t): bare(t["name"]) for t in tokens}
     for t in tokens:
         if t.get("map_label"):
             t["label"] = str(t["map_label"]).split("\n")[:2]
             continue
-        ws = words[id(t)]
-        others = [words[id(o)] for o in tokens if o is not t and words[id(o)][0].lower() == ws[0].lower()]
+        ws, article = words[id(t)]
+        others = [words[id(o)][0] for o in tokens if o is not t and words[id(o)][0][0].lower() == ws[0].lower()]
         if others:  # drop the words every token of this kind shares ("Tin")
             n = 0
             while n < len(ws) - 1 and all(len(o) > n and o[n].lower() == ws[n].lower() for o in others):
@@ -1346,9 +1353,6 @@ def _map_labels(tokens: list[dict]) -> None:
             if n and len(ws) - n == 1 and (len(ws[-1]) <= 2 or ws[-1].isdigit()):
                 n -= 1  # "Crypt Ghoul A" and "B" share every word: keep the last one, Ghoul / A, not a bare letter
             ws = ws[n:]
-        article = len(ws) > 1 and ws[0].lower() in ("the", "a", "an")
-        if article:
-            ws = ws[1:]
         while len(ws) > 1 and ws[0].lower().rstrip(".") in _TITLES:
             ws = ws[1:]
         tag = ws[-1] if len(ws) > 1 and (len(ws[-1]) <= 2 or ws[-1].isdigit()) else ""
