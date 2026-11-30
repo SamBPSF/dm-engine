@@ -178,7 +178,8 @@ def save_character(campaign: str, name: str, kind: str, sheet: dict) -> dict:
     (bystander or undecided) or creature (enemy). The kind sets the token colour on the battle grid.
     sheet fields: max_hp, ac, init (bonus), saves {str,dex,con,int,wis,cha: bonus},
     attacks [{name, to_hit, damage like '1d8+3', type, rider, count}], attacks_per_round,
-    resist/immune/vulnerable [types],
+    resist/immune/vulnerable [types], size (tiny, small, medium, large, huge or gargantuan: on the
+    battle map a Large creature fills 2x2 squares, a Huge one 3x3 and a Gargantuan one 4x4),
     reactions: for a player character the engine recognises the common ones by name from features,
     feats and spells (Shield, Cutting Words, Lucky, Uncanny Dodge, Defensive Duelist, Deflect Attacks,
     Parry, Warding Flare, Silvery Barbs) and pauses attacks so the player can use them. Add others as
@@ -219,7 +220,9 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
                    positions: dict[str, list[int]]) -> dict:
     """Lay out a fight on a grid of 5 ft squares (x east from 0, y south from 0; x=0,y=0 is square A1).
     features: [{name, kind: cover|hazard|wall|exit|other, x, y, w, h}]. positions: {combatant name: [x, y]}.
-    Large creatures take a 2x2 block; give their top-left square and set size 'large' on their sheet."""
+    A creature bigger than Medium fills a block of squares, from `size` on its sheet: Large 2x2, Huge 3x3,
+    Gargantuan 4x4. Give its top-left square. If part of it would be off the map the engine moves it in
+    to fit; the token list shows where it stands (`square`) and every square it fills (`fills`)."""
     return _run(engine.set_battle_map, campaign, width, height, features, positions)
 
 
@@ -244,7 +247,8 @@ def token_art(campaign: str, name: str, look: str = "", remove: bool = False) ->
 
 @mcp.tool()
 def move_token(campaign: str, name: str, x: int, y: int) -> dict:
-    """Move a combatant to a square. Call it for every move, the player's and the creatures'."""
+    """Move a combatant to a square. Call it for every move, the player's and the creatures'. For a
+    creature that fills more than one square, give the square its top-left corner moves to."""
     return _run(engine.move_token, campaign, name, x, y)
 
 
@@ -470,7 +474,9 @@ def surprise(campaign: str, kind: str, count: int = 1, about: str = "") -> dict:
 def area(campaign: str, shape: str, size_feet: int, origin: str, toward: str = "") -> dict:
     """Who is caught in an area of effect on the battle map. shape: sphere (size = radius), cube (side),
     cone (length) or line (length). origin: a square such as 'E6', or a token's name. toward: for a cone
-    or line, the square or token it is aimed at. Friends inside are listed too."""
+    or line, the square or token it is aimed at. Friends inside are listed too. A creature that fills
+    several squares is caught if any of them is inside. For an aura around a creature use shape
+    'emanation': it reaches size_feet out from the edge of the creature's space."""
     return _run(engine.area, campaign, shape, size_feet, origin, toward)
 
 

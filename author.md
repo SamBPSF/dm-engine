@@ -122,7 +122,9 @@ other way:
 7. **Set pieces** (keys `setpiece-1` to `setpiece-3`). Build the creatures first. Where a creature
    exists in the rules reference, bring it in with monster_import (browse with monsters) and rename or
    adjust it with save_character to fit the setting: a real stat block with its traits beats one
-   written from recollection. Write your own with save_character only for things the reference lacks.
+   written from recollection. Write your own with save_character only for things the reference lacks,
+   and give anything bigger than a person its `size` (large, huge or gargantuan) so that the battle map
+   draws and measures it at its true size.
    Check any spell or ability an enemy relies on with rules_lookup. A fight, a
    chase or infiltration, and a confrontation. For each: the terrain as grid features (cover, hazards,
    exits), what the enemies want besides killing, and how it can go wrong for either side. Build

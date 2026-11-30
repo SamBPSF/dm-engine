@@ -145,6 +145,10 @@ Your first idea is usually the same idea as last time. Let the engine pick when 
 - The engine reads cover from the map: crates and creatures in the line give +2 to armour class, a wall
   +5. It tells you when it has applied one. Say so, so the player can move for a clear shot. The token
   list shows how far each enemy is from the player and whether they have cover.
+- A creature bigger than Medium fills a block of squares: Large 2 by 2, Huge 3 by 3, Gargantuan 4 by 4,
+  from `size` on its sheet. Place and move it by its top-left square; the token list shows every square
+  it fills as `fills`. The engine measures distance, cover and areas to the nearest square it fills, so
+  anyone next to any of those squares is next to the creature.
 - Creatures from the rules reference carry their multiattack, traits and other actions on the sheet.
   Use them: a ghoul paralyses, a wolf knocks prone, a dragon breathes.
 - Record every condition with set_condition the moment it lands, with how it ends: a number of rounds,

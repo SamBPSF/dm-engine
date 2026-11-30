@@ -596,10 +596,10 @@ def _adjacent(campaign: str, a: dict, t: dict) -> bool | None:
     m = _get(campaign, "map", "map")
     if not s or not s.get("active") or not m:
         return None
-    pa, pt = m["positions"].get(a["id"]), m["positions"].get(t["id"])
-    if pa is None or pt is None:
+    sa, st = _space(campaign, m, a["id"]), _space(campaign, m, t["id"])
+    if sa is None or st is None:
         return None
-    return max(abs(pa[0] - pt[0]), abs(pa[1] - pt[1])) <= 1
+    return _gap(sa, st) <= 1                               # from the nearest square either of them fills
 
 
 def _attack_mode(campaign: str, a: dict, t: dict, asked: str = "none") -> tuple[str, list[str], bool, list[str]]:
@@ -1197,7 +1197,7 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     m = {"width": width, "height": height, "features": features, "positions": {}}
     for name, xy in positions.items():
         e = _entity(campaign, name)
-        m["positions"][e["id"]] = _square(m, xy)
+        m["positions"][e["id"]] = list(_fits(m, _square(m, xy), _span(e, m)))
     old = _get(campaign, "map", "map") or {}
     if old.get("art") and (old.get("width"), old.get("height"), old.get("features")) == (width, height, features):
         m["art"] = old["art"]                              # the same room laid out again keeps its painting
@@ -1225,16 +1225,73 @@ def _label(x: int, y: int) -> str:
     return f"{_col(x)}{y + 1}"
 
 
+# A creature bigger than Medium fills a block of squares, and the map knows all of them: it is drawn that
+# size, and distance, cover and areas of effect are worked out from every square it fills. Its place on the
+# map is kept as its top-left square.
+_SPANS = {"large": 2, "huge": 3, "gargantuan": 4}
+
+
+def _size_span(e: dict | None) -> int:
+    """How many squares across a creature is by the rules: Large 2, Huge 3, Gargantuan 4, anything else 1."""
+    return _SPANS.get((str((e or {}).get("size") or "").lower().split() or [""])[0], 1)
+
+
+def _span(e: dict | None, m: dict) -> int:
+    """The same, but never wider than the map it stands on."""
+    return max(1, min(_size_span(e), m["width"], m["height"]))
+
+
+def _fits(m: dict, xy: list[int], span: int) -> tuple[int, int]:
+    """The top-left square of a creature `span` squares across that was put on `xy`: moved in from the east
+    and south edges if part of it would otherwise hang off the map."""
+    return max(0, min(int(xy[0]), m["width"] - span)), max(0, min(int(xy[1]), m["height"] - span))
+
+
+def _space(campaign: str, m: dict, id: str) -> tuple[int, int, int] | None:
+    """Where a token stands: x and y of its top-left square, and how many squares across it is. None if it
+    is not on the map."""
+    xy = m["positions"].get(id)
+    if xy is None:
+        return None
+    span = _span(_get(campaign, "entity", id), m)
+    return (*_fits(m, xy, span), span)
+
+
+def _squares(sp: tuple[int, int, int]) -> list[tuple[int, int]]:
+    """Every square a space covers."""
+    return [(sp[0] + i, sp[1] + j) for j in range(sp[2]) for i in range(sp[2])]
+
+
+def _gap(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    """Squares from one space to another, edge to edge: 0 if they overlap, 1 if they touch, corners included."""
+    dx = max(b[0] - (a[0] + a[2] - 1), a[0] - (b[0] + b[2] - 1), 0)
+    dy = max(b[1] - (a[1] + a[2] - 1), a[1] - (b[1] + b[2] - 1), 0)
+    return max(dx, dy)
+
+
+def _block(sp: tuple[int, int, int]) -> str:
+    """The squares a space covers, as a range such as G1-H2."""
+    return f"{_label(sp[0], sp[1])}-{_label(sp[0] + sp[2] - 1, sp[1] + sp[2] - 1)}"
+
+
 def move_token(campaign: str, name: str, x: int, y: int) -> dict:
     m = _get(campaign, "map", "map")
     if m is None:
         raise GameError("No battle map yet. Call set_battle_map first.")
     e = _entity(campaign, name)
     old = m["positions"].get(e["id"])
-    m["positions"][e["id"]] = _square(m, [x, y])
+    asked, span = _square(m, [x, y]), _span(e, m)
+    at = list(_fits(m, asked, span))                       # all of a big creature stays on the map
+    m["positions"][e["id"]] = at
     _put(campaign, "map", "map", m)
-    feet = None if old is None else 5 * max(abs(old[0] - x), abs(old[1] - y))
-    return {"moved": e["name"], "to": [x, y], "square": _label(x, y), "distance_feet": feet}
+    feet = None if old is None else 5 * max(abs(old[0] - at[0]), abs(old[1] - at[1]))
+    out = {"moved": e["name"], "to": at, "square": _label(*at), "distance_feet": feet}
+    if span > 1:
+        out["fills"] = _block((at[0], at[1], span))
+        if at != asked:
+            out["note"] = (f"{e['name']} is {span} squares across, so its top-left square is {_label(*at)}, not "
+                           f"{_label(*asked)}: that keeps all of it on the map.")
+    return out
 
 
 _FEATURE_STYLE = {  # kind: (fill, stroke, text, text-grid mark)
@@ -1318,8 +1375,10 @@ def _text_grid(w: int, h: int, feats: list[dict], tokens: list[dict]) -> str:
         for yy in range(f["y"], min(h, f["y"] + f.get("h", 1))):
             for xx in range(f["x"], min(w, f["x"] + f.get("w", 1))):
                 cells[yy][xx] = f" {mark} "
-    for t in tokens:
-        cells[t["y"]][t["x"]] = f"{t['code']:^3}"
+    for t in sorted(tokens, key=lambda t: -t.get("span", 1)):     # big ones first, so a rider shows on its mount
+        for yy in range(t["y"], min(h, t["y"] + t.get("span", 1))):
+            for xx in range(t["x"], min(w, t["x"] + t.get("span", 1))):
+                cells[yy][xx] = f"{t['code']:^3}"
     head = "    " + "".join(f"{_col(x):^3}" for x in range(w))
     return "\n".join([head] + [f"{y + 1:>3} " + "".join(row) for y, row in enumerate(cells)])
 
@@ -1393,16 +1452,19 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     for y in range(h):
         o.append(f'<text x="{left - 8}" y="{top + y * c + c / 2}" font-size="12" fill="#888780" text-anchor="end" '
                  f'dominant-baseline="central">{y + 1}</text>')
-    for k, t in enumerate(tokens):
+    # A token covers every square its creature fills. The big ones are drawn first, so that anything standing
+    # on one of their squares (a rider, say) is drawn on top of them and not hidden.
+    for k, t in enumerate(sorted(tokens, key=lambda t: -t.get("span", 1))):
         fill, stroke, ink = _TOKEN_STYLE.get(t["kind"], _ENEMY_STYLE)
-        span = 2 if t.get("size") in ("large", "huge") else 1
+        span = t.get("span", 1)
         cx, cy = left + t["x"] * c + span * c / 2, top + t["y"] * c + span * c / 2
         extra = ' stroke-dasharray="3 2"' if t["status"] in ("down and dying",) else ""
         side = span * c - 4
+        larger = 2 * max(0, span - 2)                      # a little more type on a token three or four squares wide
         if t.get("art"):  # a painted portrait fills the token: a border in its side's colour, its name on a band
             x0, y0, rx = cx - side / 2, cy - side / 2, side / 4
             words = " ".join(t.get("label") or [t["code"]]).replace("- ", "")
-            size = max(7.0, min(11.0, (side + 10) / (0.56 * max(3, len(words)))))
+            size = max(7.0, min(11.0 + larger, (side + 10) / (0.56 * max(3, len(words)))))
             wide, tall = min(side + 12, len(words) * size * 0.56 + 8), size + 4
             o.append(f'<clipPath id="tk{k}"><rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}"/>'
                      f'</clipPath><image href="{_xml(t["art"])}" x="{x0}" y="{y0}" width="{side}" height="{side}" '
@@ -1420,7 +1482,8 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
                  f'stroke-width="{2.5 if t["kind"] == "pc" else 1}"{extra}/>')
         label = t.get("label") or [t["code"]]
         room = side - 5
-        size = max(8.0, min(12.0, min(room / (0.52 * max(1, len(s))) for s in label), side / (len(label) * 1.3)))
+        size = max(8.0, min(12.0 + larger, min(room / (0.52 * max(1, len(s))) for s in label),
+                            side / (len(label) * 1.3)))
         fit = max(3, int(room / (0.52 * size) + 0.01))
         label = [s if len(s) <= fit else s[: fit - 1] + "." for s in label]
         for i, text in enumerate(label):
@@ -1451,7 +1514,10 @@ def battle_map(campaign: str) -> dict:
         e = _get(campaign, "entity", id)
         if e is None or _status(e) == "dead":
             continue
-        tokens.append({"name": e["name"], "kind": e["kind"], "x": xy[0], "y": xy[1], "square": _label(*xy),
+        span = _span(e, m)
+        x, y = _fits(m, xy, span)
+        tokens.append({"name": e["name"], "kind": e["kind"], "x": x, "y": y, "square": _label(x, y),
+                       **({"span": span, "fills": _block((x, y, span))} if span > 1 else {}),
                        "status": _status(e), "size": e.get("size", "medium"),
                        **({"map_label": e["map_label"]} if e.get("map_label") else {}),
                        **({"art": f"{_public_base()}/art/{e['token_art']['file']}"}
@@ -1461,9 +1527,10 @@ def battle_map(campaign: str) -> dict:
     pc_id = next((id for id in m["positions"] if (_get(campaign, "entity", id) or {}).get("kind") == "pc"), None)
     if pc_id:
         pc = _get(campaign, "entity", pc_id)
+        here = _space(campaign, m, pc_id)
         for t in tokens:
             if t["kind"] != "pc":
-                t["feet_from_you"] = _feet(m["positions"][pc_id], [t["x"], t["y"]])
+                t["feet_from_you"] = 5 * _gap(here, (t["x"], t["y"], t.get("span", 1)))   # to its nearest square
                 bonus, why = _cover(campaign, pc, _get(campaign, "entity", _slug(t["name"])))
                 if bonus:
                     t["cover_from_you"] = why
@@ -1722,7 +1789,8 @@ def token_art(campaign: str, name: str, look: str = "", remove: bool = False) ->
               + "One figure only. No writing, no letters, no border, no frame and no ring.")
     began = time.time()
     data, _, model = _gemini_image(prompt, "1:1", b"", "fast")
-    small, ext = _thumbnail(data)
+    # A token three or four squares wide is shown large enough to need a bigger picture.
+    small, ext = _thumbnail(data, 384 if max(_size_span(x) for x in same) > 2 else 192)
     fname = secrets.token_hex(16) + "." + ext
     with open(os.path.join(ART_DIR, fname), "wb") as f:
         f.write(small)
@@ -3615,66 +3683,90 @@ def _between(a: list[int], b: list[int]) -> list[tuple[int, int]]:
     return seen
 
 
-def _feet(a: list[int], b: list[int]) -> int:
-    return 5 * max(abs(a[0] - b[0]), abs(a[1] - b[1]))
-
-
 def _cover(campaign: str, a: dict, t: dict) -> tuple[int, str]:
-    """Armour class bonus the target gets from what stands between, and why. (0, '') if none or unknown."""
+    """Armour class bonus the target gets from what stands between, and why. (0, '') if none or unknown.
+    A creature that fills several squares attacks from, and is attacked at, whichever of them gives the
+    clearest line, and it stands in other people's lines with every square it fills."""
     s, m = _get(campaign, "combat", "combat"), _get(campaign, "map", "map")
     if not s or not s.get("active") or not m:
         return 0, ""
-    pa, pt = m["positions"].get(a["id"]), m["positions"].get(t["id"])
-    if pa is None or pt is None or _feet(pa, pt) <= 5:
+    sa, st = _space(campaign, m, a["id"]), _space(campaign, m, t["id"])
+    if sa is None or st is None or _gap(sa, st) <= 1:
         return 0, ""
-    line = _between(pa, pt)
-    path = set(line)
-    if path & _feature_squares(m, ("wall",)):
-        return 5, "a wall is in the line: three-quarters cover, +5 AC (if it blocks the line entirely, the attack cannot be made)"
-    blockers = [id for id, xy in m["positions"].items() if tuple(xy) in path
-                and not (_get(campaign, "entity", id) or {}).get("dead")]
-    # Cover the attacker is leaning on protects the attacker, not the target.
-    shelter = set(line[1:] if len(line) > 1 else line) & _feature_squares(m, ("cover",))
-    if shelter or blockers:
-        return 2, "half cover, +2 AC" + (" (someone is in the line)" if blockers else "")
-    return 0, ""
+    walls, crates = _feature_squares(m, ("wall",)), _feature_squares(m, ("cover",))
+    others: set[tuple[int, int]] = set()                   # every square someone else is standing in
+    for id in m["positions"]:
+        if id not in (a["id"], t["id"]) and not (_get(campaign, "entity", id) or {}).get("dead"):
+            sp = _space(campaign, m, id)
+            if _gap(sp, sa) and _gap(sp, st):              # not one sharing a square with either: a rider's mount
+                others.update(_squares(sp))
+    best: tuple[int, str] | None = None
+    for pa in _squares(sa):
+        for pt in _squares(st):
+            line = _between(pa, pt)
+            path = set(line)
+            if path & walls:
+                got = (5, "a wall is in the line: three-quarters cover, +5 AC (if it blocks the line entirely, "
+                          "the attack cannot be made)")
+            # Cover the attacker is leaning on protects the attacker, not the target.
+            elif set(line[1:] if len(line) > 1 else line) & crates or path & others:
+                got = (2, "half cover, +2 AC" + (" (someone is in the line)" if path & others else ""))
+            else:
+                return 0, ""
+            if best is None or got[0] < best[0]:
+                best = got
+    return best or (0, "")
 
 
-def _where(m: dict, campaign: str, ref: str) -> list[int]:
-    """A square from a label like 'E6' or from the name of a token on the map."""
+def _where(m: dict, campaign: str, ref: str) -> tuple[int, int, int]:
+    """The space a reference names: one square from a label like 'E6', or all the squares filled by a token
+    on the map, as x and y of the top-left square and the number of squares across."""
     mm = re.fullmatch(r"\s*([A-Za-z]{1,2})\s*(\d{1,2})\s*", str(ref))
     if mm:
         col = mm.group(1).upper()
         x = ord(col[0]) - 65 if len(col) == 1 else 26 + ord(col[1]) - 65
-        return _square(m, [x, int(mm.group(2)) - 1])
+        return (*_square(m, [x, int(mm.group(2)) - 1]), 1)
     e = _get(campaign, "entity", _slug(str(ref)))
-    if e is None or e["id"] not in m["positions"]:
+    sp = _space(campaign, m, e["id"]) if e else None
+    if sp is None:
         raise GameError(f"'{ref}' is neither a square like E6 nor someone on the map.")
-    return m["positions"][e["id"]]
+    return sp
 
 
 def area(campaign: str, shape: str, size_feet: int, origin: str, toward: str = "") -> dict:
     """Who is inside an area of effect. shape: sphere (radius), cube (side), cone (length) or line
     (length, 5 ft wide). origin: a square like 'E6' or a token's name; for a cone or line it is where the
-    effect starts. toward: for a cone or line, the square or token it is aimed at."""
+    effect starts. toward: for a cone or line, the square or token it is aimed at.
+
+    A creature is inside if any square it fills is. When the origin is a creature that fills several
+    squares, a sphere or cube is centred on the middle of its space, a cone or line starts from whichever
+    of its squares is nearest the target, and an emanation reaches `size_feet` out from the edge of its
+    space. A cone or line aimed at such a creature is aimed at its middle."""
     import math
     m = _get(campaign, "map", "map")
     if m is None:
         raise GameError("No battle map yet. Call set_battle_map first.")
     shape = shape.lower().strip()
-    if shape in ("circle", "radius", "burst", "emanation"):
+    from_edge = shape in ("emanation", "aura")
+    if shape in ("circle", "radius", "burst", "emanation", "aura"):
         shape = "sphere"
     if shape not in ("sphere", "cube", "cone", "line"):
-        raise GameError("shape must be sphere, cube, cone or line.")
-    o = _where(m, campaign, origin)
+        raise GameError("shape must be sphere, cube, cone, line or emanation.")
+    src = _where(m, campaign, origin)
+    own = set(_squares(src))                               # the squares the effect comes out of
+    o: tuple[float, float] = (src[0] + (src[2] - 1) / 2, src[1] + (src[2] - 1) / 2)
+    start = (src[0], src[1])
     size = max(5, int(size_feet))
-    aim = None
+    dst = None
     if shape in ("cone", "line"):
         if not toward:
             raise GameError(f"A {shape} needs 'toward': the square or token it is aimed at.")
-        aim = _where(m, campaign, toward)
-        if aim == o:
+        dst = _where(m, campaign, toward)
+        aim = (dst[0] + (dst[2] - 1) / 2, dst[1] + (dst[2] - 1) / 2)
+        if src[0] - 0.5 <= aim[0] <= src[0] + src[2] - 0.5 and src[1] - 0.5 <= aim[1] <= src[1] + src[2] - 0.5:
             raise GameError("origin and toward are the same square.")
+        start = min(own, key=lambda q: (math.hypot(q[0] - aim[0], q[1] - aim[1]), q))
+        o = start
         ang = math.atan2(aim[1] - o[1], aim[0] - o[0])
     inside = set()
     for x in range(m["width"]):
@@ -3682,11 +3774,13 @@ def area(campaign: str, shape: str, size_feet: int, origin: str, toward: str = "
             dx, dy = (x - o[0]) * 5.0, (y - o[1]) * 5.0
             dist = math.hypot(dx, dy)
             if shape == "sphere":
+                if from_edge:
+                    dist = 5.0 * min(math.hypot(x - qx, y - qy) for qx, qy in own)
                 ok = dist <= size + 0.01
             elif shape == "cube":
                 half = size / 2
-                ok = abs(dx) <= half and abs(dy) <= half if size > 5 else (x, y) == tuple(o)
-            elif (x, y) == tuple(o):
+                ok = abs(dx) <= half and abs(dy) <= half if size > 5 else (x, y) in own
+            elif (x, y) in own:
                 ok = False
             elif shape == "cone":
                 off = abs((math.atan2(dy, dx) - ang + math.pi) % (2 * math.pi) - math.pi)
@@ -3698,15 +3792,18 @@ def area(campaign: str, shape: str, size_feet: int, origin: str, toward: str = "
             if ok:
                 inside.add((x, y))
     caught = []
-    for id, xy in m["positions"].items():
+    for id in m["positions"]:
         e = _get(campaign, "entity", id)
-        if e and not e.get("dead") and tuple(xy) in inside:
-            caught.append({"name": e["name"], "kind": e["kind"], "square": _label(*xy), "status": _status(e)})
+        if e and not e.get("dead"):
+            sp = _space(campaign, m, id)
+            if inside & set(_squares(sp)):                 # any square it fills
+                caught.append({"name": e["name"], "kind": e["kind"], "square": _label(sp[0], sp[1]),
+                               "status": _status(e)})
     hazards = sorted(_label(x, y) for x, y in inside & _feature_squares(m, ("hazard",)))
-    out: dict[str, Any] = {"shape": shape, "size_feet": size, "origin": _label(*o),
+    out: dict[str, Any] = {"shape": shape, "size_feet": size, "origin": _label(*start),
                            "squares": len(inside), "inside": caught}
-    if aim:
-        out["toward"] = _label(*aim)
+    if dst:
+        out["toward"] = _label(dst[0], dst[1])
     if hazards:
         out["hazards_inside"] = hazards
     out["instruction"] = ("Everyone listed is in the area, friends included. Resolve each with saving_throw "

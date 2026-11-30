@@ -1155,4 +1155,83 @@ assert 'stroke-width="4"' in g.battle_map(TA)["map"]["svg"]          # and on th
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
+# big creatures fill their whole space on the map: Large 2 by 2 squares, Huge 3 by 3, Gargantuan 4 by 4
+BG = "big"
+assert [g._size_span(x) for x in ({"size": "Huge"}, {"size": "medium or small"}, {}, None,
+                                  {"size": "Gargantuan dragon"})] == [3, 1, 1, 1, 4]
+g.upsert_entity(BG, "Mara Ellery", "pc", {"max_hp": 30, "ac": 14})
+g.upsert_entity(BG, "Old Lamplighter", "ally", {"max_hp": 12, "ac": 11})
+for nm, sheet in (("Marsh Ogre", {"max_hp": 59, "ac": 11, "size": "Large"}), ("Hill Titan", {"max_hp": 100, "ac": 13, "size": "huge"}),
+                  ("Elder Wyrm", {"max_hp": 300, "ac": 19, "size": "gargantuan"}), ("Bandit", {"max_hp": 11, "ac": 12})):
+    g.upsert_entity(BG, nm, "creature", {**sheet, "attacks": [{"name": "Strike", "to_hit": 5, "damage": "1d8+2"}]})
+g.start_combat(BG, ["Mara Ellery", "Old Lamplighter", "Marsh Ogre", "Hill Titan", "Elder Wyrm", "Bandit"], {"Mara Ellery": 30})
+lay = g.set_battle_map(BG, 14, 12, [], {"Mara Ellery": [1, 4], "Marsh Ogre": [3, 3], "Bandit": [7, 4], "Hill Titan": [9, 0],
+                                        "Elder Wyrm": [12, 10], "Old Lamplighter": [0, 11]})["map"]
+tk = {t["name"]: t for t in lay["tokens"]}
+assert (tk["Marsh Ogre"]["square"], tk["Marsh Ogre"]["fills"], tk["Hill Titan"]["fills"]) == ("D4", "D4-E5", "J1-L3")
+assert (tk["Elder Wyrm"]["square"], tk["Elder Wyrm"]["fills"]) == ("K9", "K9-N12")       # put on M11: moved in to stay on the map
+assert "fills" not in tk["Bandit"] and "span" not in tk["Mara Ellery"]
+rows = [r.split()[1:] for r in lay["text_grid"].splitlines()[1:]]
+assert [sum(r.count(c) for r in rows) for c in ("M2", "H", "E")] == [4, 9, 16]           # every square, on the text grid too
+xml.dom.minidom.parseString(lay["svg"])
+assert all(f'width="{s}" height="{s}" rx=' in lay["svg"] for s in (38, 80, 122, 164))      # tokens 1, 2, 3 and 4 squares wide
+mara, ogre, titan, bandit = (g.get_entity(BG, n) for n in ("Mara Ellery", "Marsh Ogre", "Hill Titan", "Bandit"))
+# distance is to the nearest square a creature fills, and it stands in a line with every square it fills
+assert (tk["Marsh Ogre"]["feet_from_you"], tk["Hill Titan"]["feet_from_you"], tk["Elder Wyrm"]["feet_from_you"]) == (10, 40, 45)
+assert "someone is in the line" in tk["Bandit"]["cover_from_you"] and g._cover(BG, mara, ogre) == (0, "")
+assert not g.player_attack(BG, "Mara Ellery", "Bandit", 13, 9, 1)["hit"]                  # AC 12, +2 behind the ogre's far row
+assert [x["name"] for x in g.area(BG, "sphere", 5, "E5")["inside"]] == ["Marsh Ogre"]     # caught by its far corner alone
+g.move_token(BG, "Mara Ellery", 5, 5)                                                     # corner to corner with the ogre
+assert g._adjacent(BG, mara, ogre) is True
+assert {t["name"]: t for t in g.battle_map(BG)["map"]["tokens"]}["Marsh Ogre"]["feet_from_you"] == 5
+g.move_token(BG, "Mara Ellery", 5, 4)
+aura = g.area(BG, "emanation", 5, "Marsh Ogre")                                           # out from the edge of its space
+assert aura["squares"] == 12 and {x["name"] for x in aura["inside"]} == {"Marsh Ogre", "Mara Ellery"}
+blast = g.area(BG, "sphere", 5, "Marsh Ogre")                                             # centred on the middle of it
+assert blast["squares"] == 4 and [x["name"] for x in blast["inside"]] == ["Marsh Ogre"]
+assert g.area(BG, "sphere", 10, "Marsh Ogre")["squares"] == 12
+cone = g.area(BG, "cone", 60, "Elder Wyrm", "Mara Ellery")                                # from the square of it nearest her
+assert cone["origin"] == "K9" and {x["name"] for x in cone["inside"]} == {"Mara Ellery", "Marsh Ogre", "Bandit"}
+assert [x["name"] for x in g.area(BG, "line", 60, "Mara Ellery", "Hill Titan")["inside"]] == ["Hill Titan"]
+try:
+    g.area(BG, "cone", 30, "Elder Wyrm", "L10")                                           # a square inside its own space
+    raise AssertionError("a cone aimed at its own space")
+except g.GameError:
+    pass
+mv = g.move_token(BG, "Elder Wyrm", 13, 11)                                               # the corner square: it cannot go there
+assert (mv["to"], mv["square"], mv["fills"]) == ([10, 8], "K9", "K9-N12") and "top-left square is K9, not N12" in mv["note"]
+mv = g.move_token(BG, "Marsh Ogre", 3, 3)
+assert mv["fills"] == "D4-E5" and "note" not in mv and "fills" not in g.move_token(BG, "Bandit", 7, 4)
+g.move_token(BG, "Old Lamplighter", 4, 4)                                                 # standing on one of the ogre's squares
+on = g.battle_map(BG)["map"]
+assert on["svg"].index(">Elder<") < on["svg"].index(">Hill<") < on["svg"].index(">Marsh<") < on["svg"].index(">Old<")
+assert on["text_grid"].splitlines()[5].split()[1:6] == [".", ".", ".", "M2", "O"]         # drawn over it, not under it
+g.move_token(BG, "Mara Ellery", 1, 10); g.move_token(BG, "Old Lamplighter", 3, 3); g.move_token(BG, "Bandit", 7, 3)
+assert g._cover(BG, g.get_entity(BG, "Old Lamplighter"), bandit) == (0, "")              # his own mount is not in his way
+mm = g._get(BG, "map", "map")
+mm["positions"][titan["id"]] = [13, 11]                                                   # as an older version could store it
+g._put(BG, "map", "map", mm)
+assert {t["name"]: t for t in g.battle_map(BG)["map"]["tokens"]}["Hill Titan"]["fills"] == "L10-N12"
+# a creature of several squares attacks, and is attacked, along the clearest line to any of them
+crates = lambda *sq: [{"kind": "cover", "name": "crates", "x": x, "y": y, "w": 1, "h": h} for x, y, h in sq]  # noqa: E731
+duel = {"Mara Ellery": [1, 1], "Hill Titan": [6, 0]}
+g.set_battle_map(BG, 12, 8, crates((4, 0, 1)), duel)                                      # in the way of its top row only
+assert g._cover(BG, mara, titan) == (0, "") and g._cover(BG, titan, mara) == (0, "")
+g.set_battle_map(BG, 12, 8, crates((4, 0, 8)), duel)                                      # in the way of every line
+assert g._cover(BG, mara, titan) == (2, "half cover, +2 AC")
+g.set_battle_map(BG, 12, 8, crates((4, 0, 1), (4, 2, 6)) + [{"kind": "wall", "name": "pier", "x": 4, "y": 1}], duel)
+assert g._cover(BG, mara, titan)[0] == 2                                                  # the least of what the lines meet
+tiny = g.set_battle_map(BG, 3, 3, [], {"Elder Wyrm": [2, 2], "Mara Ellery": [0, 0]})["map"]   # a map smaller than the creature
+xml.dom.minidom.parseString(tiny["svg"])
+assert [(t["fills"], t["feet_from_you"]) for t in tiny["tokens"] if t["name"] == "Elder Wyrm"] == [("A1-C3", 0)]
+# a token three or four squares wide gets a bigger portrait
+from PIL import Image  # noqa: E402
+g._gemini_image = lambda prompt, aspect, plan=b"", model="": (big, "image/png", "m")
+shots = []
+for nm in ("Bandit", "Hill Titan"):
+    g.token_art(BG, nm, "a figure")
+    shots.append(Image.open(os.path.join(g.ART_DIR, g.get_entity(BG, nm)["token_art"]["file"])).size)
+assert shots == [(192, 192), (384, 384)]
+g._gemini_image = real_painter
+
 print("all engine checks passed")
