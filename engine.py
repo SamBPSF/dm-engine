@@ -1272,7 +1272,9 @@ _TITLES = {"maitre", "maître", "master", "mistress", "lord", "lady", "sir", "da
 def _map_labels(tokens: list[dict]) -> None:
     """Give each token a short name to print on it, one or two lines: a person's name without a title
     ("Maitre Tissandier" -> Tissandier), and for a numbered group the word that tells them apart plus the
-    letter ("Tin Swordsman A" -> Swordsman / A). An entity's own map_label wins."""
+    letter ("Tin Swordsman A" -> Swordsman / A). A group whose names differ only by the letter keeps its
+    last word ("Crypt Ghoul A" -> Ghoul / A), and a described thing loses its article ("The Bone Warden" ->
+    Bone / Warden, or its last word when those are long). An entity's own map_label wins."""
     words = {id(t): [w for w in t["name"].replace(",", " ").split()] or ["?"] for t in tokens}
     for t in tokens:
         if t.get("map_label"):
@@ -1284,11 +1286,21 @@ def _map_labels(tokens: list[dict]) -> None:
             n = 0
             while n < len(ws) - 1 and all(len(o) > n and o[n].lower() == ws[n].lower() for o in others):
                 n += 1
+            if n and len(ws) - n == 1 and (len(ws[-1]) <= 2 or ws[-1].isdigit()):
+                n -= 1  # "Crypt Ghoul A" and "B" share every word: keep the last one, Ghoul / A, not a bare letter
             ws = ws[n:]
+        article = len(ws) > 1 and ws[0].lower() in ("the", "a", "an")
+        if article:
+            ws = ws[1:]
         while len(ws) > 1 and ws[0].lower().rstrip(".") in _TITLES:
             ws = ws[1:]
         tag = ws[-1] if len(ws) > 1 and (len(ws[-1]) <= 2 or ws[-1].isdigit()) else ""
         main = ws[0] if not tag else ws[-2]
+        if article and not tag:  # a thing described, not a person: "The Bone Warden" -> Bone / Warden
+            if len(ws) == 2 and max(len(w) for w in ws) <= 8:
+                t["label"] = list(ws)
+                continue
+            main = ws[-1]
         if "-" in main and not tag and len(main) > 7:  # Gros-Louis -> Gros- / Louis
             a, b = main.split("-", 1)
             t["label"] = [a + "-", b]

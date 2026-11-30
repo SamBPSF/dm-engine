@@ -1104,4 +1104,20 @@ assert g.open_sealed(PM, 'call: map_art {"remove": true}')["painted"] is False  
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
+# names on tokens: a group that differs only by its letter keeps a word with the letter, and a thing with
+# "The" in front is not called "The"
+def labels(*names):
+    tokens = [{"name": n} for n in names]
+    g._map_labels(tokens)
+    return [" ".join(t["label"]) for t in tokens]
+
+
+assert labels("Crypt Ghoul A", "Crypt Ghoul B") == ["Ghoul A", "Ghoul B"]
+assert labels("Bog Skirmisher A", "Bog Archer A") == ["Skirmisher A", "Archer A"]            # as before
+assert labels("The Bone Warden") == ["Bone Warden"] and labels("The Pale Visitor") == ["Pale Visitor"]
+long_one = labels("The Clockwork Executioner")[0]
+assert not long_one.startswith("The") and long_one.replace("- ", "") == "Executioner"
+assert labels("Mara Ellery", "Brannoch") == ["Mara", "Bran- noch"]                           # people, as before
+assert labels("The Bone Warden", "The Bone Archer") == ["Warden", "Archer"]
+
 print("all engine checks passed")
