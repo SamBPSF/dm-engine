@@ -387,7 +387,8 @@ hp = g.get_entity(CR, "Sella")["hp"]
 done = g.creature_attack(CR, "Archer", "Sella", "RESOLVE Uncanny Dodge")
 assert done["hit"] and "halved" in done["damage_roll"]
 lost = hp - g.get_entity(CR, "Sella")["hp"]
-assert 3 <= lost <= 8, lost                                                # 2d6+4 is 6 to 16, halved
+low, high = (4, 14) if done["critical"] else (3, 8)                        # 2d6+4 is 6 to 16, halved; a critical
+assert low <= lost <= high, (lost, done["critical"])                       # hit doubles the dice: 8 to 28, halved
 r = until_pending("Shield")
 g.resolve_attack(CR, "Shield")
 assert g.get_entity(CR, "Sella")["ac_until_turn"] == 5
