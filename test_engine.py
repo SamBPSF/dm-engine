@@ -1038,7 +1038,17 @@ try:
     g.map_art(PM, "a wet stone quay at night")
     raise AssertionError("a map was painted with no key set")
 except g.GameError as e:
-    assert "GEMINI_API_KEY" in str(e)
+    assert "GEMINI_API_KEY" in str(e) and "no variable with GEMINI" in str(e)
+os.environ[" gemini_api_key "] = "  spaced-key  "                    # a name typed carelessly still counts,
+assert g._gemini_key() == "spaced-key"                               # and a wrong name is reported by name only
+os.environ.pop(" gemini_api_key ")
+os.environ["GEMINI_KEY"] = "wrong-name-value"
+try:
+    g.map_art(PM, "a wet stone quay at night")
+    raise AssertionError("a map was painted with no key set")
+except g.GameError as e:
+    assert "GEMINI_KEY" in str(e) and "wrong-name-value" not in str(e)
+os.environ.pop("GEMINI_KEY")
 os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test/"
 asked = []
 real_painter = g._gemini_image

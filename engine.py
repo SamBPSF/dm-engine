@@ -1203,7 +1203,7 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
         m["art"] = old["art"]                              # the same room laid out again keeps its painting
     _put(campaign, "map", "map", m)
     out = battle_map(campaign)
-    if os.environ.get("GEMINI_API_KEY") and "art" not in m:
+    if _gemini_key() and "art" not in m:
         out["paint"] = ("This map can be painted. Call map_art with `scene`, one line on what the place looks "
                         "like, before you call map_view. If you have no map_art tool, call open_sealed with the "
                         "key: call: map_art {\"scene\": \"<the line>\"}")
@@ -1455,15 +1455,29 @@ def _art_address(m: dict) -> str:
     return f"{base}/art/{m['art']['file']}" if m.get("art") and base else ""
 
 
+def _gemini_key() -> str:
+    """The Gemini key from the engine's settings. GOOGLE_API_KEY is accepted too, and a name typed with a
+    stray space or in lower case still counts."""
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        for k, v in os.environ.items():
+            if k.strip().upper() == name and v.strip():
+                return v.strip()
+    return ""
+
+
 def _gemini_image(prompt: str, aspect: str) -> tuple[bytes, str, str]:
     """Ask Gemini for one picture: its bytes, its type and the model that made it. The key travels in a
     header and is never part of an error."""
     import base64
     import urllib.error
     import urllib.request
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = _gemini_key()
     if not key:
-        raise GameError("No Gemini key is set on the engine (GEMINI_API_KEY), so maps cannot be painted.")
+        near = sorted(k for k in os.environ if re.search("GEMINI|GOOGLE|GENAI", k, re.I))   # names only
+        raise GameError("No Gemini key is set on the engine (GEMINI_API_KEY), so maps cannot be painted. "
+                        + (f"It can see these variables with a similar name: {', '.join(near)}." if near else
+                           "It can see no variable with GEMINI or GOOGLE in its name: the variable may be on "
+                           "another service, project or environment, or not yet deployed."))
     wanted = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
     models = ([wanted] if wanted else []) + [m for m in GEMINI_MODELS if m != wanted]
     ask = {"contents": [{"parts": [{"text": prompt}]}]}
