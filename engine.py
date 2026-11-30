@@ -1407,8 +1407,9 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
             o.append(f'<clipPath id="tk{k}"><rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}"/>'
                      f'</clipPath><image href="{_xml(t["art"])}" x="{x0}" y="{y0}" width="{side}" height="{side}" '
                      f'preserveAspectRatio="xMidYMid slice" clip-path="url(#tk{k})"/>')
+            edge = (3 if t["kind"] == "pc" else 2) + (1 if span > 1 else 0)   # a pixel more on anything large or larger
             o.append(f'<rect class="token" x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}" fill="none" '
-                     f'stroke="{fill}" stroke-width="{3 if t["kind"] == "pc" else 2}"{extra}/>')
+                     f'stroke="{fill}" stroke-width="{edge}"{extra}/>')
             o.append(f'<rect x="{cx - wide / 2:.1f}" y="{y0 + side - tall + 3:.1f}" width="{wide:.1f}" '
                      f'height="{tall:.1f}" rx="3" fill="#1F1E1D" fill-opacity="0.85"/>')
             o.append(f'<text x="{cx}" y="{y0 + side - tall / 2 + 3:.1f}" font-size="{size:.1f}" font-weight="500" '

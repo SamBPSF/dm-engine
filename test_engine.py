@@ -1124,7 +1124,9 @@ assert labels("The Bone Warden", "The Bone Archer") == ["Warden", "Archer"]
 TA = "token-art"
 for nm, kd in (("Mara Ellery", "pc"), ("Crypt Ghoul A", "creature"), ("Crypt Ghoul B", "creature")):
     g.upsert_entity(TA, nm, kd, {"max_hp": 20, "ac": 12})
-g.set_battle_map(TA, 8, 6, [], {"Mara Ellery": [1, 1], "Crypt Ghoul A": [4, 2], "Crypt Ghoul B": [5, 2]})
+g.upsert_entity(TA, "The Bone Warden", "creature", {"max_hp": 60, "ac": 15, "size": "large"})
+g.set_battle_map(TA, 8, 6, [], {"Mara Ellery": [1, 1], "Crypt Ghoul A": [4, 2], "Crypt Ghoul B": [5, 2],
+                                "The Bone Warden": [6, 4]})
 os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
 asked, real_painter = [], g._gemini_image
 big = g._plan_png({"width": 10, "height": 6, "features": [{"x": 0, "y": 0, "w": 3, "h": 2}]})   # a real picture
@@ -1141,6 +1143,15 @@ assert ">Ghoul A</text>" in svg and ">Mara</text>" in svg and "token_art" not in
 assert g.token_art(TA, "Crypt Ghoul B", remove=True)["tokens"] == ["Crypt Ghoul A", "Crypt Ghoul B"]
 assert "<image" not in g.battle_map(TA)["map"]["svg"]
 assert g._thumbnail(b"not a picture") == (b"not a picture", "png")
+# a portrait's border is a pixel wider on anything large or larger
+for nm, look in (("Mara Ellery", "a woman in a travelling coat"), ("Crypt Ghoul A", "a gaunt grey ghoul"),
+                 ("The Bone Warden", "a towering skeleton in corroded plate")):
+    g.token_art(TA, nm, look)
+edges = {n: int(w) for w, n in re.findall(r'class="token"[^>]*stroke-width="(\d+)"[^>]*/><rect[^>]*/><text[^>]*>([^<]*)</text>',
+                                          g.battle_map(TA)["map"]["svg"])}
+assert edges == {"Mara": 3, "Ghoul A": 2, "Ghoul B": 2, "Bone Warden": 3}, edges
+g.upsert_entity(TA, "Mara Ellery", "pc", {"size": "huge"})
+assert 'stroke-width="4"' in g.battle_map(TA)["map"]["svg"]          # and on the player's own token, were it that big
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
