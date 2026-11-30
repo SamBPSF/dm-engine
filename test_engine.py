@@ -1,5 +1,6 @@
 """Quick checks that the rules behave. Run with: python test_engine.py"""
 import os
+import re
 import time
 import tempfile
 
@@ -124,6 +125,9 @@ t = g.next_turn(C3)
 assert t["now_acting"]["name"] == "Wolf" and "map" not in t
 t = g.next_turn(C3)
 assert t["now_acting"]["name"] == "Vilik" and t["map"]["tokens"] and "draw_grid" in t
+# the player's turn says where everything is and sends the Narrator to map_view; the drawing is not in it
+assert "svg" not in t["map"] and t["map"]["text_grid"] and "map_view" in t["draw_grid"]
+assert "map_view" in t["map"]["how_to_show"]
 
 # skill checks: stakes are committed before the roll and come back unchanged
 C4 = "story"
@@ -1010,13 +1014,42 @@ for bad in ("call: restore_campaign {}", "call: encounter_check {oops}", 'call: 
         pass
 assert "open_sealed" in g.session_start(CC)["if_a_tool_is_missing"]
 
-# the engine's own map view: the map of the fight that is on, or a sample when there is none. It only reads:
-# asking about a campaign that does not exist shows the sample and creates nothing
+# the engine's own map card: map_view hands the page the drawing of the fight that is on, and tells the
+# Narrator not to draw it again. It only reads: with no fight on it says so and creates nothing
 view = g.map_view(CC)
-assert view["sample"] is False and view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map"
+assert view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map" and view["text_grid"]
+assert "Do not draw it again" in view["how_to_show"]
 known = g._campaign_names(True)
-view = g.map_view("no-such-campaign")
-assert view["sample"] is True and view["svg"].startswith("<svg") and view["svg"].count("<circle") == 3
-assert "sample" in view["note"] and g._campaign_names(True) == known and "no-such-campaign" not in known
+try:
+    g.map_view("no-such-campaign")
+    raise AssertionError("a map was shown where no fight is on")
+except g.GameError:
+    pass
+assert g._campaign_names(True) == known and "no-such-campaign" not in known
+
+# every token carries its name on the map: the player character's first name, and for a long name the last
+# words that fit, so that numbered creatures keep their letter
+assert g._short_name("Mara Ellery", "pc") == "Mara" and g._short_name("Brannoch", "ally") == "Brannoch"
+assert g._short_name("Bog Skirmisher A", "creature") == "Skirmisher A"
+assert g._short_name("Old Lamplighter B", "creature") == "Lamplighter B"
+assert g._short_name("The Drowned Colossus", "creature") == "Colossus"
+assert g._short_name("Garrick the Younger", "creature") == "Younger" and g._short_name("The Pale Visitor", "npc") == "Pale Visitor"
+assert g._short_name("Ismene de Corvalle", "npc") == "Corvalle" and len(g._short_name("X" * 30, "npc")) == 14
+NM = "names-on-map"
+g.upsert_entity(NM, "Mara Ellery", "pc", {"max_hp": 45, "ac": 18})
+g.upsert_entity(NM, "Brannoch", "ally", {"max_hp": 44, "ac": 15})
+for letter in "AB":
+    g.upsert_entity(NM, f"Old Lamplighter {letter}", "creature", {"max_hp": 20, "ac": 14})
+svg = g.set_battle_map(NM, 12, 8, [], {"Mara Ellery": [0, 0], "Brannoch": [0, 1], "Old Lamplighter A": [5, 7],
+                                       "Old Lamplighter B": [6, 7]})["map"]["svg"]
+xml.dom.minidom.parseString(svg)
+for name in ("Mara", "Brannoch", "Lamplighter A", "Lamplighter B"):
+    assert f">{name}</text>" in svg
+tags = [tuple(float(v) for v in m) for m in
+        re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="4"', svg)]
+assert len(tags) == 4
+for i, a in enumerate(tags):                                   # no name tag lies over another
+    for b in tags[i + 1:]:
+        assert not (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
 
 print("all engine checks passed")

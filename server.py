@@ -63,8 +63,10 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 - In every fight, call set_battle_map when combat starts and move_token whenever anyone moves. Squares
   are named chess-style: column letter, then row number (x=0,y=0 is A1). Use only those names with the player.
 - At the start of each of the player's turns: report every turn taken since their last one, a line each,
-  then show the battle grid. The engine draws it: show the `svg` it returns exactly as given, using any
-  visual tool you have (inline visual, widget or artifact). Print `text_grid` only if you cannot show an image.
+  then call map_view. The engine shows the player the battle map itself, as a card in the chat: do not
+  draw it yourself. Only if the player says no map appeared, show the `svg` it returns exactly as given,
+  using any visual tool you have (inline visual, widget or artifact), or print `text_grid` if you cannot
+  show an image.
 - Anything that tests the player character is the player's roll: saves, checks, contests, escapes. Name
   the roll and wait for it. Tell the player the total of every attack roll made against them.
 - If creature_attack returns pending, stop: tell the player the roll and what each available reaction
@@ -100,8 +102,8 @@ def _run(fn, *args, **kwargs):
 
 
 # The engine's own view of the battle map, drawn inside the chat rather than passed through the Narrator
-# (an MCP App: the page in map_view.html, shown by the app when the tool below is called). A test for now:
-# one tool, and no other tool or part of play depends on it.
+# (an MCP App: the page in map_view.html, shown by the app when the tool below is called). The Narrator
+# calls it at the start of each of the player's turns.
 apps = Apps()
 MAP_VIEW = "ui://dm-engine/battle-map.html"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.html"), encoding="utf-8") as _page:
@@ -111,9 +113,9 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.htm
 
 @apps.tool(resource_uri=MAP_VIEW)
 def map_view(campaign: str) -> dict:
-    """TEST. Shows the battle map as a picture the engine draws itself, inside the chat: the map of the
-    fight now on, or a sample when there is none. It changes nothing. Call it when the player asks to see
-    the engine's own map view, then ask whether the picture appeared."""
+    """Show the player the battle map. The engine draws it for them itself, as a card in the chat, with a
+    name beside every token. Call it at the start of each of the player's turns in a fight, and whenever
+    they ask to see the map. Do not draw the map yourself unless the player says no card appeared."""
     return _run(engine.map_view, campaign)
 
 
@@ -222,7 +224,7 @@ def move_token(campaign: str, name: str, x: int, y: int) -> dict:
 
 @mcp.tool()
 def battle_map(campaign: str) -> dict:
-    """The current grid, features and token positions, for drawing the map."""
+    """The current grid, features and token positions. To show the map to the player, call map_view."""
     return _run(engine.battle_map, campaign)
 
 

@@ -1116,9 +1116,10 @@ def _turn_block(campaign: str, e: dict, s: dict, out: dict) -> dict:
         out["conditions_now"] = [_condition_line(e, c) for c in e["conditions"]]
     cannot = sorted(_conds(e) & _NO_ACTIONS)
     if e["kind"] == "pc" and _get(campaign, "map", "map"):
-        out.update(battle_map(campaign))
+        out["map"] = {k: v for k, v in battle_map(campaign)["map"].items() if k != "svg"}
         out["draw_grid"] = ("It is the player's turn. First report every turn taken since their last one, a "
-                            "line each. Then show the battle grid as map.how_to_show says. Then ask what they do.")
+                            "line each. Then call map_view so the engine shows them the map (see "
+                            "map.how_to_show). Then ask what they do.")
     if e["kind"] == "pc":
         notes = _turn_notes(campaign, e, s)
         if notes:
@@ -1255,6 +1256,20 @@ def _codes(tokens: list[dict]) -> None:
             t["code"] = letter if len(group) == 1 or (n == 1 and t["kind"] == "pc") else f"{letter}{n}"
 
 
+def _short_name(name: str, kind: str) -> str:
+    """A name short enough to sit beside a token: the player character's first name, otherwise the last
+    words of the name that fit, without a leading 'the' or 'de'."""
+    words = str(name).split() or ["?"]
+    if kind == "pc":
+        words = words[:1]
+    while len(" ".join(words)) > 14 and len(words) > 1:
+        words = words[1:]
+    if len(words) > 1 and words[0].lower() in ("the", "de", "du", "la", "le", "of", "von", "van"):
+        words = words[1:]
+    short = " ".join(words)
+    return short if len(short) <= 14 else short[:13] + "\u2026"
+
+
 def _text_grid(w: int, h: int, feats: list[dict], tokens: list[dict]) -> str:
     cells = [[" . " for _ in range(w)] for _ in range(h)]
     for f in feats:
@@ -1315,19 +1330,52 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     for y in range(h):
         o.append(f'<text x="{left - 8}" y="{top + y * c + c / 2}" font-size="12" fill="#888780" text-anchor="end" '
                  f'dominant-baseline="central">{y + 1}</text>')
+    discs = []
     for t in tokens:
         fill, stroke, ink = _TOKEN_STYLE.get(t["kind"], _ENEMY_STYLE)
         span = 2 if t.get("size") in ("large", "huge") else 1
-        cx, cy = left + t["x"] * c + span * c / 2, top + t["y"] * c + span * c / 2
+        cx, cy, r = left + t["x"] * c + span * c / 2, top + t["y"] * c + span * c / 2, span * c / 2 - 3
         extra = ' stroke-dasharray="3 2"' if t["status"] in ("down and dying",) else ""
-        o.append(f'<circle cx="{cx}" cy="{cy}" r="{span * c / 2 - 3}" fill="{fill}" stroke="{stroke}" '
+        o.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{fill}" stroke="{stroke}" '
                  f'stroke-width="{2.5 if t["kind"] == "pc" else 1}"{extra}/>')
         o.append(f'<text x="{cx}" y="{cy}" font-size="{13 if c >= 30 else 11}" font-weight="500" fill="{ink}" '
                  f'text-anchor="middle" dominant-baseline="central">{_xml(t["code"])}</text>')
+        discs.append((cx - r, cy - r, cx + r, cy + r))
+    # A name tag for every token, in its colours: under it, or over it where that keeps clear of the others.
+    # The type is large for the drawing because a phone shows the whole map about half size.
+    size, tags = (17 if c >= 34 else max(11, c // 2)), []
+    for i, t in enumerate(tokens):
+        fill, stroke, ink = _TOKEN_STYLE.get(t["kind"], _ENEMY_STYLE)
+        name = _short_name(t["name"], t["kind"])
+        x1, y1, x2, y2 = discs[i]
+        wide, tall = round(len(name) * size * 0.56 + 10, 1), size + 6
+        tx, my = max(2, min(678 - wide, (x1 + x2) / 2 - wide / 2)), (y1 + y2) / 2
+        spots = [(tx, y2 + 2), (tx, y1 - 2 - tall), (x2 + 3, my - tall / 2), (x1 - 3 - wide, my - tall / 2),
+                 (tx, y1 - 4 - 2 * tall), (tx, y2 + 4 + tall)]       # under, over, right, left, then one further
+        boxes = [(x, y, x + wide, y + tall) for x, y in spots]
+        inside = [b for b in boxes if b[0] >= 2 and b[2] <= 678 and b[1] >= top - 2 and b[3] <= top + h * c + 6]
+        taken = [d for j, d in enumerate(discs) if j != i] + tags
+        clear = [b for b in inside if not any(b[0] < k[2] and k[0] < b[2] and b[1] < k[3] and k[1] < b[3]
+                                              for k in taken)]
+        box = (clear or inside or boxes)[0]
+        tags.append(box)
+        o.append(f'<rect x="{round(box[0], 1)}" y="{round(box[1], 1)}" width="{wide}" height="{tall}" rx="4" '
+                 f'fill="{fill}" stroke="{stroke}" stroke-width="{1.5 if t["kind"] == "pc" else 0.75}"/>')
+        o.append(f'<text x="{round(box[0] + wide / 2, 1)}" y="{round(box[1] + tall / 2, 1)}" font-size="{size}" '
+                 f'font-weight="500" fill="{ink}" text-anchor="middle" dominant-baseline="central">'
+                 f'{_xml(name)}</text>')
     for n, text in enumerate(lines):
         o.append(f'<text x="{left}" y="{top + h * c + 24 + 18 * n}" font-size="12" fill="#888780">{_xml(text)}</text>')
     o.append("</svg>")
     return "".join(o)
+
+
+MAP_CARD = ("To show the player the map, call map_view: the engine draws it for them itself, as a card in the "
+            "chat. Do not draw the map yourself and do not move anything on it. Only if the player says that no "
+            "map appeared, show `svg` from map_view exactly as given, with whatever you have for visuals (an "
+            "inline visual or widget tool, or an artifact), or print `text_grid` in a code block if you cannot "
+            "show an image; then keep doing that for the rest of the chat. Name squares to the player only by "
+            "the map's labels, such as E6.")
 
 
 def battle_map(campaign: str) -> dict:
@@ -1366,35 +1414,23 @@ def battle_map(campaign: str) -> dict:
     return {"map": {"width": w, "height": h, "square_feet": 5, "features": feats, "tokens": tokens,
                     "svg": _svg_grid(w, h, feats, tokens, legend),
                     "text_grid": _text_grid(w, h, feats, tokens),
-                    "how_to_show": ("Show `svg` exactly as given, with whatever you have for visuals (an inline "
-                                    "visual or widget tool, or an artifact). Do not redraw it or move anything. "
-                                    "Only if you cannot show an image, print `text_grid` in a code block. Name "
-                                    "squares to the player only by these labels, such as E6.")}}
+                    "how_to_show": MAP_CARD}}
 
 
 def map_view(campaign: str) -> dict:
-    """The battle map for the engine's own view in the chat: the map on the table now, or a sample when no
-    fight is on. It only reads; nothing is started or changed."""
+    """The battle map for the engine's own card in the chat. The page bound to this tool draws `svg` for the
+    player; the Narrator calls it at the start of each of the player's turns. It only reads."""
     now = battle_map(campaign)["map"]
-    shown = ("The engine draws this map itself, as a picture in the chat. Ask the player whether they can see "
-             "it. If they cannot, show `svg` with whatever you have for visuals.")
-    if now is not None:
-        return {"title": "Battle map", "sample": False, "svg": now["svg"],
-                "note": "Drawn by the engine.", "how_to_show": shown}
-    feats = [{"kind": "wall", "name": "Wall", "x": 0, "y": 0, "w": 10, "h": 1},
-             {"kind": "cover", "name": "Overturned table", "x": 4, "y": 3, "w": 2, "h": 1},
-             {"kind": "hazard", "name": "Broken glass", "x": 7, "y": 4, "w": 2, "h": 2},
-             {"kind": "exit", "name": "Door", "x": 9, "y": 6, "w": 1, "h": 1}]
-    tokens = [{"name": "You", "kind": "pc", "x": 2, "y": 5, "status": "unhurt", "size": "medium"},
-              {"name": "Ally", "kind": "ally", "x": 3, "y": 6, "status": "unhurt", "size": "medium"},
-              {"name": "Enemy", "kind": "creature", "x": 6, "y": 2, "status": "hurt", "size": "medium"}]
-    _codes(tokens)
-    legend = [f"{t['code']} {t['name']}" for t in tokens] + ["1 square = 5 ft"]
-    return {"title": "Sample battle map", "sample": True, "svg": _svg_grid(10, 7, feats, tokens, legend),
-            "note": "No fight is on, so this is a sample. Drawn by the engine.", "how_to_show": shown}
+    if now is None:
+        raise GameError("No battle map is set. Call set_battle_map when a fight starts.")
+    return {"title": "Battle map", "svg": now["svg"], "note": "",
+            "text_grid": now["text_grid"],
+            "how_to_show": ("The engine has put this map on the player's screen, as a card in the chat. Do not "
+                            "draw it again and do not describe the grid. Only if the player says no map "
+                            "appeared, show `svg` exactly as given with whatever you have for visuals, or print "
+                            "`text_grid` in a code block if you cannot show an image, and keep doing that for "
+                            "the rest of the chat.")}
 
-
-# ------------------------------------------------------ encounter check
 
 def _avg(expr: str, dice_only: bool = False) -> float:
     total = 0.0
