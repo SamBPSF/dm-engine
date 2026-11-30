@@ -1372,6 +1372,28 @@ def battle_map(campaign: str) -> dict:
                                     "squares to the player only by these labels, such as E6.")}}
 
 
+def map_view(campaign: str) -> dict:
+    """The battle map for the engine's own view in the chat: the map on the table now, or a sample when no
+    fight is on. It only reads; nothing is started or changed."""
+    now = battle_map(campaign)["map"]
+    shown = ("The engine draws this map itself, as a picture in the chat. Ask the player whether they can see "
+             "it. If they cannot, show `svg` with whatever you have for visuals.")
+    if now is not None:
+        return {"title": "Battle map", "sample": False, "svg": now["svg"],
+                "note": "Drawn by the engine.", "how_to_show": shown}
+    feats = [{"kind": "wall", "name": "Wall", "x": 0, "y": 0, "w": 10, "h": 1},
+             {"kind": "cover", "name": "Overturned table", "x": 4, "y": 3, "w": 2, "h": 1},
+             {"kind": "hazard", "name": "Broken glass", "x": 7, "y": 4, "w": 2, "h": 2},
+             {"kind": "exit", "name": "Door", "x": 9, "y": 6, "w": 1, "h": 1}]
+    tokens = [{"name": "You", "kind": "pc", "x": 2, "y": 5, "status": "unhurt", "size": "medium"},
+              {"name": "Ally", "kind": "ally", "x": 3, "y": 6, "status": "unhurt", "size": "medium"},
+              {"name": "Enemy", "kind": "creature", "x": 6, "y": 2, "status": "hurt", "size": "medium"}]
+    _codes(tokens)
+    legend = [f"{t['code']} {t['name']}" for t in tokens] + ["1 square = 5 ft"]
+    return {"title": "Sample battle map", "sample": True, "svg": _svg_grid(10, 7, feats, tokens, legend),
+            "note": "No fight is on, so this is a sample. Drawn by the engine.", "how_to_show": shown}
+
+
 # ------------------------------------------------------ encounter check
 
 def _avg(expr: str, dice_only: bool = False) -> float:

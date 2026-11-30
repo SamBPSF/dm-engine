@@ -15,6 +15,7 @@ import secrets
 from urllib.parse import unquote
 
 import uvicorn
+from mcp.server.apps import Apps
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server import CacheHint
@@ -85,14 +86,10 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 # copy goes stale: no caching of the list, and a version that changes whenever the code does.
 def _build_version() -> str:
     h = hashlib.sha256()
-    for name in ("server.py", "engine.py"):
+    for name in ("server.py", "engine.py", "map_view.html"):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
             h.update(f.read())
     return "1." + h.hexdigest()[:10]
-
-
-mcp = MCPServer("dm-engine", instructions=INSTRUCTIONS, version=_build_version(),
-                cache_hints={"tools/list": CacheHint(ttl_ms=0, scope="private")})
 
 
 def _run(fn, *args, **kwargs):
@@ -100,6 +97,28 @@ def _run(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except engine.GameError as e:
         return {"error": str(e)}
+
+
+# The engine's own view of the battle map, drawn inside the chat rather than passed through the Narrator
+# (an MCP App: the page in map_view.html, shown by the app when the tool below is called). A test for now:
+# one tool, and no other tool or part of play depends on it.
+apps = Apps()
+MAP_VIEW = "ui://dm-engine/battle-map.html"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.html"), encoding="utf-8") as _page:
+    apps.add_html_resource(MAP_VIEW, _page.read(), name="Battle map",
+                           description="The battle map, drawn by the engine.")
+
+
+@apps.tool(resource_uri=MAP_VIEW)
+def map_view(campaign: str) -> dict:
+    """TEST. Shows the battle map as a picture the engine draws itself, inside the chat: the map of the
+    fight now on, or a sample when there is none. It changes nothing. Call it when the player asks to see
+    the engine's own map view, then ask whether the picture appeared."""
+    return _run(engine.map_view, campaign)
+
+
+mcp = MCPServer("dm-engine", instructions=INSTRUCTIONS, version=_build_version(),
+                cache_hints={"tools/list": CacheHint(ttl_ms=0, scope="private")}, extensions=[apps])
 
 
 @mcp.tool()

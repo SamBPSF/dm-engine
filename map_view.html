@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battle map</title>
+<style>
+  html, body { margin: 0; background: transparent; }
+  body { font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+         color: var(--color-text-primary, #141413); }
+  #wrap { padding: 10px 8px; }
+  #title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  #map svg { display: block; width: 100%; height: auto; }
+  #note { font-size: 12px; margin: 6px 0 0; color: var(--color-text-secondary, #73726c); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <p id="title">Battle map</p>
+  <div id="map"></div>
+  <p id="note">Waiting for the engine.</p>
+</div>
+<script>
+// The engine's own view of the battle map, shown inside the chat (an MCP App). It speaks the small part of
+// the MCP Apps protocol it needs by hand, so the page stays a few kilobytes and loads nothing from outside.
+(function () {
+  "use strict";
+  var host = window.parent, nextId = 1, waiting = {}, lastW = 0, lastH = 0, queued = false;
+
+  function post(message) { message.jsonrpc = "2.0"; host.postMessage(message, "*"); }
+  function notify(method, params) { post({ method: method, params: params || {} }); }
+  function request(method, params) {
+    var id = "dm-map-" + nextId++;
+    return new Promise(function (resolve, reject) {
+      waiting[id] = { resolve: resolve, reject: reject };
+      post({ id: id, method: method, params: params });
+    });
+  }
+
+  // Tell the host how tall the page is, the way the official client does, so the card fits the map.
+  function reportSize() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(function () {
+      queued = false;
+      var root = document.documentElement, was = root.style.height;
+      root.style.height = "max-content";
+      var h = Math.ceil(root.getBoundingClientRect().height);
+      root.style.height = was;
+      var w = Math.ceil(window.innerWidth);
+      if (w !== lastW || h !== lastH) {
+        lastW = w; lastH = h;
+        notify("ui/notifications/size-changed", { width: w, height: h });
+      }
+    });
+  }
+
+  function applyContext(context) {
+    if (!context) return;
+    var root = document.documentElement, vars = context.styles && context.styles.variables;
+    if (context.theme === "light" || context.theme === "dark") root.style.colorScheme = context.theme;
+    if (context.theme === "dark" && !(vars && vars["--color-text-primary"])) {
+      root.style.setProperty("--color-text-primary", "#faf9f5");
+      root.style.setProperty("--color-text-secondary", "#c2c0b6");
+    }
+    for (var name in vars || {}) if (vars[name]) root.style.setProperty(name, vars[name]);
+  }
+
+  function show(result) {
+    var data = result && result.structuredContent, note = document.getElementById("note");
+    if (!data && result && result.content) {
+      result.content.forEach(function (block) {
+        if (!data && block.type === "text") { try { data = JSON.parse(block.text); } catch (e) { /* not JSON */ } }
+      });
+    }
+    if (data && data.result && !data.svg) data = data.result;
+    if (!data || !data.svg) {
+      note.textContent = (data && data.error) || "The engine sent no map.";
+    } else {
+      document.getElementById("title").textContent = data.title || "Battle map";
+      document.getElementById("map").innerHTML = data.svg;
+      note.textContent = data.note || "";
+    }
+    reportSize();
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== host) return;
+    var m = event.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.method === undefined) {                           // an answer to something this page asked
+      var asked = waiting[m.id];
+      if (!asked) return;
+      delete waiting[m.id];
+      if (m.error) asked.reject(m.error); else asked.resolve(m.result);
+    } else if (m.method === "ui/notifications/tool-result") {
+      show(m.params);
+    } else if (m.method === "ui/notifications/host-context-changed") {
+      applyContext(m.params);
+      reportSize();
+    } else if (m.id !== undefined && (m.method === "ping" || m.method === "ui/resource-teardown")) {
+      post({ id: m.id, result: {} });
+    }                                                       // anything else is not for this page
+  });
+
+  request("ui/initialize", {
+    appInfo: { name: "dm-engine battle map", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] },
+    protocolVersion: "2026-01-26"
+  }).then(function (result) {
+    applyContext(result && result.hostContext);
+    notify("ui/notifications/initialized");
+    reportSize();
+    if (window.ResizeObserver) {
+      var watcher = new ResizeObserver(reportSize);
+      watcher.observe(document.documentElement);
+      watcher.observe(document.body);
+    }
+  }, function (error) {
+    document.getElementById("note").textContent = "The chat did not start the map view: " + (error && error.message || "unknown error");
+  });
+})();
+</script>
+</body>
+</html>

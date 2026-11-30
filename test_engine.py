@@ -1010,4 +1010,13 @@ for bad in ("call: restore_campaign {}", "call: encounter_check {oops}", 'call: 
         pass
 assert "open_sealed" in g.session_start(CC)["if_a_tool_is_missing"]
 
+# the engine's own map view: the map of the fight that is on, or a sample when there is none. It only reads:
+# asking about a campaign that does not exist shows the sample and creates nothing
+view = g.map_view(CC)
+assert view["sample"] is False and view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map"
+known = g._campaign_names(True)
+view = g.map_view("no-such-campaign")
+assert view["sample"] is True and view["svg"].startswith("<svg") and view["svg"].count("<circle") == 3
+assert "sample" in view["note"] and g._campaign_names(True) == known and "no-such-campaign" not in known
+
 print("all engine checks passed")
