@@ -1347,10 +1347,27 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
         fw, fh = f.get("w", 1) * c, f.get("h", 1) * c
         fx, fy = left + f["x"] * c, top + f["y"] * c
         dash = ' stroke-dasharray="5 3"' if f.get("kind") == "hazard" else ""
-        see = ' fill-opacity="0.3"' if art else ""
-        o.append(f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3" fill="{fill}" stroke="{stroke}"'
-                 f'{dash}{see}/>')
         label = _wrap_label(str(f.get("name", "")), max(3, fw // 6), max(1, min(3, fh // 13)))
+        if art:
+            # Over a painting: an outline only, so the painting shows through, in the feature's light colour
+            # on a dark edge so it reads on light and dark floors alike. The name sits on a small dark tag
+            # at the top of the outline, leaving the middle of the painted object clear.
+            o.append(f'<rect x="{fx + 1}" y="{fy + 1}" width="{fw - 2}" height="{fh - 2}" rx="3" fill="none" '
+                     f'stroke="#1F1E1C" stroke-opacity="0.6" stroke-width="3.5"{dash}/>')
+            o.append(f'<rect x="{fx + 1}" y="{fy + 1}" width="{fw - 2}" height="{fh - 2}" rx="3" fill="none" '
+                     f'stroke="{fill}" stroke-width="1.5"{dash}/>')
+            if label:
+                tw = min(fw - 4, max(len(s) for s in label) * 6.2 + 10)
+                th = 12 * len(label) + 5
+                tx, top_y = fx + fw / 2 - tw / 2, fy + 3
+                o.append(f'<rect x="{tx:.1f}" y="{top_y}" width="{tw:.1f}" height="{th}" rx="3" fill="#1F1E1C" '
+                         f'fill-opacity="0.78"/>')
+                for i, text in enumerate(label):
+                    o.append(f'<text x="{fx + fw / 2}" y="{top_y + 8.5 + i * 12}" font-size="11" fill="#FFFFFF" '
+                             f'text-anchor="middle" dominant-baseline="central">{_xml(text)}</text>')
+            continue
+        o.append(f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3" fill="{fill}" stroke="{stroke}"'
+                 f'{dash}/>')
         for i, text in enumerate(label):
             ty = fy + fh / 2 + (i - (len(label) - 1) / 2) * 12
             o.append(f'<text x="{fx + fw / 2}" y="{ty}" font-size="11" fill="{ink}" text-anchor="middle" '

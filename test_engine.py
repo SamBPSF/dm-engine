@@ -1072,7 +1072,7 @@ art = g._get(PM, "map", "map")["art"]["file"]
 assert re.fullmatch(r"[0-9a-f]{32}\.png", art) and open(os.path.join(g.ART_DIR, art), "rb").read() == b"\x89PNG fake"
 svg = g.map_view(PM)["svg"]
 xml.dom.minidom.parseString(svg)
-assert f'<image href="https://engine.test/art/{art}"' in svg and 'fill-opacity="0.3"' in svg
+assert f'<image href="https://engine.test/art/{art}"' in svg and 'fill="none"' in svg and 'fill="#FFFFFF"' in svg
 assert svg.index("<image") < svg.index("Crates")                       # the painting lies under everything
 # the same room laid out again keeps its painting; a different room does not; and it can be taken away
 assert "paint" not in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [3, 5]})
