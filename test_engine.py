@@ -1,5 +1,6 @@
 """Quick checks that the rules behave. Run with: python test_engine.py"""
 import os
+import re
 import time
 import tempfile
 
@@ -1025,5 +1026,58 @@ try:
 except g.GameError:
     pass
 assert g._campaign_names(True) == known and "no-such-campaign" not in known
+
+# a painted map: the engine asks the painter once, keeps the picture and draws the grid over it. The painter
+# is stood in for here; nothing below reaches the network
+PM = "painted"
+g.upsert_entity(PM, "Mara Ellery", "pc", {"max_hp": 45, "ac": 18})
+room = [{"kind": "cover", "name": "Crates", "x": 6, "y": 4, "w": 2, "h": 2}, {"kind": "exit", "name": "Steps", "x": 13, "y": 8}]
+os.environ.pop("GEMINI_API_KEY", None)
+assert "paint" not in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [2, 5]})      # no key, no offer
+try:
+    g.map_art(PM, "a wet stone quay at night")
+    raise AssertionError("a map was painted with no key set")
+except g.GameError as e:
+    assert "GEMINI_API_KEY" in str(e)
+os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test/"
+asked = []
+real_painter = g._gemini_image
+g._gemini_image = lambda prompt, aspect: (asked.append((prompt, aspect)) or (b"\x89PNG fake", "image/png", "test-model"))
+assert "map_art" in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [2, 5]})["paint"]
+assert "<image" not in g.battle_map(PM)["map"]["svg"]
+done = g.map_art(PM, "a wet stone quay at night")
+prompt, aspect = asked[-1]
+assert done["painted"] and done["model"] == "test-model" and aspect == "3:2"
+assert "wet stone quay" in prompt and "Crates (middle centre)" in prompt and "Steps (bottom right)" in prompt
+assert "70 feet wide" in prompt and "No people" in prompt and "test-key" not in prompt
+art = g._get(PM, "map", "map")["art"]["file"]
+assert re.fullmatch(r"[0-9a-f]{32}\.png", art) and open(os.path.join(g.ART_DIR, art), "rb").read() == b"\x89PNG fake"
+svg = g.map_view(PM)["svg"]
+xml.dom.minidom.parseString(svg)
+assert f'<image href="https://engine.test/art/{art}"' in svg and 'fill-opacity="0.3"' in svg
+assert svg.index("<image") < svg.index("Crates")                       # the painting lies under everything
+# the same room laid out again keeps its painting; a different room does not; and it can be taken away
+assert "paint" not in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [3, 5]})
+assert "<image" in g.battle_map(PM)["map"]["svg"]
+g.map_art(PM, remove=True)
+assert "<image" not in g.battle_map(PM)["map"]["svg"]
+g.map_art(PM, "the quay again")
+assert "paint" in g.set_battle_map(PM, 10, 9, room[:1], {"Mara Ellery": [3, 5]}) and "<image" not in g.battle_map(PM)["map"]["svg"]
+# a day's paintings are limited, and a map that is not set cannot be painted
+os.environ["GEMINI_DAILY_IMAGES"] = "2"
+try:
+    g.map_art(PM, "a third in one day")
+    raise AssertionError("the daily limit on paintings was not kept")
+except g.GameError as e:
+    assert "limit" in str(e)
+os.environ.pop("GEMINI_DAILY_IMAGES")
+try:
+    g.map_art("no-such-campaign", "anywhere")
+    raise AssertionError("a map that is not set was painted")
+except g.GameError:
+    pass
+assert g.open_sealed(PM, 'call: map_art {"remove": true}')["painted"] is False       # reachable by old tool lists
+g._gemini_image = real_painter
+os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
 print("all engine checks passed")

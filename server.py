@@ -11,11 +11,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from urllib.parse import unquote
 
 import uvicorn
-from mcp.server.apps import Apps
+from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server import CacheHint
@@ -107,8 +108,11 @@ def _run(fn, *args, **kwargs):
 apps = Apps()
 MAP_VIEW = "ui://dm-engine/battle-map.html"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.html"), encoding="utf-8") as _page:
+    # the page may fetch one kind of thing from outside itself: a map's painting, from this engine
     apps.add_html_resource(MAP_VIEW, _page.read(), name="Battle map",
-                           description="The battle map, drawn by the engine.")
+                           description="The battle map, drawn by the engine.",
+                           csp=(ResourceCsp(resource_domains=[engine._public_base()])
+                                if engine._public_base() else None))
 
 
 @apps.tool(resource_uri=MAP_VIEW)
@@ -214,6 +218,15 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     features: [{name, kind: cover|hazard|wall|exit|other, x, y, w, h}]. positions: {combatant name: [x, y]}.
     Large creatures take a 2x2 block; give their top-left square and set size 'large' on their sheet."""
     return _run(engine.set_battle_map, campaign, width, height, features, positions)
+
+
+@mcp.tool()
+def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
+    """Have the battle map painted: Gemini paints the place under the grid, once per fight. Call it after
+    set_battle_map and before map_view, with `scene`: one line on what the place looks like, for example
+    'candlelit auction room of a decaying chateau, night'. It takes up to half a minute. remove=True takes
+    the painting away."""
+    return _run(engine.map_art, campaign, scene, remove)
 
 
 @mcp.tool()
@@ -734,6 +747,13 @@ class KeyGate:
             return await PlainTextResponse("dm-engine ok")(scope, receive, send)
         if scope["path"].startswith("/upload/"):
             return await _upload(scope, receive, send)
+        if scope["path"].startswith("/art/"):             # a map's painting, at an address nobody can guess
+            name = scope["path"][5:]
+            path = os.path.join(engine.ART_DIR, name)
+            if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name) or not os.path.isfile(path):
+                return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
+            return await FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                                     "Access-Control-Allow-Origin": "*"})(scope, receive, send)
         headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         sent = (
             headers.get("x-api-key")

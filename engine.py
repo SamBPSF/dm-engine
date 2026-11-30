@@ -1198,8 +1198,16 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     for name, xy in positions.items():
         e = _entity(campaign, name)
         m["positions"][e["id"]] = _square(m, xy)
+    old = _get(campaign, "map", "map") or {}
+    if old.get("art") and (old.get("width"), old.get("height"), old.get("features")) == (width, height, features):
+        m["art"] = old["art"]                              # the same room laid out again keeps its painting
     _put(campaign, "map", "map", m)
-    return battle_map(campaign)
+    out = battle_map(campaign)
+    if os.environ.get("GEMINI_API_KEY") and "art" not in m:
+        out["paint"] = ("This map can be painted. Call map_art with `scene`, one line on what the place looks "
+                        "like, before you call map_view. If you have no map_art tool, call open_sealed with the "
+                        "key: call: map_art {\"scene\": \"<the line>\"}")
+    return out
 
 
 def _square(m: dict, xy: list[int]) -> list[int]:
@@ -1318,7 +1326,7 @@ def _wrap_label(name: str, width: int, rows: int) -> list[str]:
     return lines
 
 
-def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: list[str]) -> str:
+def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: list[str], art: str = "") -> str:
     c = max(18, min(44, 600 // w))
     left, top = (680 - w * c) // 2 + 8, 30
     lines, line = [], ""
@@ -1331,12 +1339,17 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     height = top + h * c + 24 + 18 * len(lines)
     o = [f'<svg width="100%" viewBox="0 0 680 {height}" role="img" xmlns="http://www.w3.org/2000/svg" '
          f'font-family="sans-serif"><title>Battle grid</title><desc>{_xml("; ".join(legend))}</desc>']
+    if art:
+        o.append(f'<image href="{_xml(art)}" x="{left}" y="{top}" width="{w * c}" height="{h * c}" '
+                 f'preserveAspectRatio="xMidYMid slice"/>')
     for f in feats:
         fill, stroke, ink, _ = _FEATURE_STYLE.get(f.get("kind", "other"), _FEATURE_STYLE["other"])
         fw, fh = f.get("w", 1) * c, f.get("h", 1) * c
         fx, fy = left + f["x"] * c, top + f["y"] * c
         dash = ' stroke-dasharray="5 3"' if f.get("kind") == "hazard" else ""
-        o.append(f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3" fill="{fill}" stroke="{stroke}"{dash}/>')
+        see = ' fill-opacity="0.3"' if art else ""
+        o.append(f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3" fill="{fill}" stroke="{stroke}"'
+                 f'{dash}{see}/>')
         label = _wrap_label(str(f.get("name", "")), max(3, fw // 6), max(1, min(3, fh // 13)))
         for i, text in enumerate(label):
             ty = fy + fh / 2 + (i - (len(label) - 1) / 2) * 12
@@ -1419,9 +1432,130 @@ def battle_map(campaign: str) -> dict:
               + ("" if t["status"] in ("unhurt", "hurt") else f", {t['status']}") for t in tokens]
     legend.append("1 square = 5 ft")
     return {"map": {"width": w, "height": h, "square_feet": 5, "features": feats, "tokens": tokens,
-                    "svg": _svg_grid(w, h, feats, tokens, legend),
+                    "svg": _svg_grid(w, h, feats, tokens, legend, _art_address(m)),
                     "text_grid": _text_grid(w, h, feats, tokens),
                     "how_to_show": MAP_CARD}}
+
+
+ART_DIR = os.path.join(DATA_DIR, "art")
+GEMINI_MODELS = ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image")
+
+
+def _public_base() -> str:
+    """The engine's own address on the web, or '' when it does not know it."""
+    base = os.environ.get("PUBLIC_URL", "").rstrip("/")
+    if not base and os.environ.get("RAILWAY_PUBLIC_DOMAIN"):
+        base = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"]
+    return base
+
+
+def _art_address(m: dict) -> str:
+    """Where the map's painting can be fetched, or '' if it has none."""
+    base = _public_base()
+    return f"{base}/art/{m['art']['file']}" if m.get("art") and base else ""
+
+
+def _gemini_image(prompt: str, aspect: str) -> tuple[bytes, str, str]:
+    """Ask Gemini for one picture: its bytes, its type and the model that made it. The key travels in a
+    header and is never part of an error."""
+    import base64
+    import urllib.error
+    import urllib.request
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise GameError("No Gemini key is set on the engine (GEMINI_API_KEY), so maps cannot be painted.")
+    wanted = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
+    models = ([wanted] if wanted else []) + [m for m in GEMINI_MODELS if m != wanted]
+    ask = {"contents": [{"parts": [{"text": prompt}]}]}
+    shaped = dict(ask, generationConfig={"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}})
+    said = []
+    for model in models:
+        for body in (shaped, ask):
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                data=json.dumps(body).encode(), method="POST",
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=90) as r:
+                    reply = json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "ignore")
+                try:
+                    detail = json.loads(detail)["error"]["message"]
+                except Exception:
+                    pass
+                said.append(f"{model}: {e.code} {str(detail)[:220]}")
+                if e.code in (401, 403, 429):               # the key, the billing or the quota: no model will do
+                    raise GameError("Gemini refused the request. " + said[-1])
+                if e.code == 400 and body is shaped:
+                    continue                                 # try this model again without the picture settings
+                break
+            except Exception as e:
+                said.append(f"{model}: {type(e).__name__} {str(e)[:120]}")
+                break
+            for cand in reply.get("candidates", []):
+                for part in (cand.get("content") or {}).get("parts", []):
+                    blob = part.get("inlineData") or part.get("inline_data")
+                    if blob and blob.get("data"):
+                        kind = blob.get("mimeType") or blob.get("mime_type") or "image/png"
+                        return base64.b64decode(blob["data"]), kind, model
+            said.append(f"{model}: answered without a picture")
+            break
+    raise GameError("Gemini did not paint the map. " + " | ".join(said)[:700])
+
+
+def _art_prompt(campaign: str, m: dict, scene: str) -> str:
+    """What to ask the painter for: the place, its mood, and roughly where its features are."""
+    notes = _get(campaign, "setting", "notes") or {}
+    w, h, things = m["width"], m["height"], []
+    for f in m.get("features", [])[:14]:
+        cx, cy = (f.get("x", 0) + f.get("w", 1) / 2) / w, (f.get("y", 0) + f.get("h", 1) / 2) / h
+        where = (("top" if cy < 0.34 else "bottom" if cy > 0.66 else "middle") + " "
+                 + ("left" if cx < 0.34 else "right" if cx > 0.66 else "centre"))
+        things.append(f"{str(f.get('name') or f.get('kind') or 'feature')[:40]} ({where})")
+    mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
+    return ("A top-down battle map for a tabletop roleplaying game, seen from directly overhead, hand-painted, "
+            "with soft light and clear shapes. "
+            f"The place: {scene.strip()[:300] or 'the room its contents suggest'}. "
+            + (f"World and mood: {mood}. " if mood else "")
+            + f"The floor is {w * 5} feet wide and {h * 5} feet deep, in the proportions {w} by {h}. "
+            + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "")
+            + "The floor plan fills the whole picture from edge to edge. No people, no creatures, no tokens, no "
+              "grid lines, no writing, no labels, no border and no compass.")
+
+
+def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
+    """Have Gemini paint the place under the battle map's grid, once for the map that is set. `scene` is one
+    line on what the place looks like. remove=True takes the painting away again."""
+    m = _get(campaign, "map", "map")
+    if not m:
+        raise GameError("No battle map is set. Call set_battle_map first.")
+    if remove:
+        m.pop("art", None)
+        _put(campaign, "map", "map", m)
+        return {"painted": False, "next": "The painting is gone. Call map_view to show the plain map."}
+    os.makedirs(ART_DIR, exist_ok=True)
+    limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
+    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+    if made >= limit:
+        raise GameError(f"The engine has painted {made} maps in the last day, which is its limit "
+                        f"(GEMINI_DAILY_IMAGES). Show the plain map with map_view.")
+    shapes = {"1:1": 1.0, "5:4": 1.25, "4:3": 4 / 3, "3:2": 1.5, "16:9": 16 / 9, "21:9": 21 / 9,
+              "4:5": 0.8, "3:4": 0.75, "2:3": 2 / 3, "9:16": 9 / 16}
+    aspect = min(shapes, key=lambda k: abs(shapes[k] - m["width"] / m["height"]))
+    began = time.time()
+    data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect)
+    name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
+    with open(os.path.join(ART_DIR, name), "wb") as f:
+        f.write(data)
+    m["art"] = {"file": name, "model": model, "scene": scene.strip()[:300], "made": int(time.time())}
+    _put(campaign, "map", "map", m)
+    out = {"painted": True, "model": model, "seconds": round(time.time() - began, 1),
+           "kilobytes": len(data) // 1024, "painted_in_the_last_day": made + 1,
+           "next": "Call map_view to show the player the painted map."}
+    if not _public_base():
+        out["warning"] = "The engine does not know its own address (PUBLIC_URL), so the card cannot fetch the painting."
+    return out
 
 
 def map_view(campaign: str) -> dict:
@@ -2495,7 +2629,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
-        rules_lookup, monsters, monster_import, author_brief, reviewer_brief)}
+        rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
