@@ -1116,9 +1116,10 @@ def _turn_block(campaign: str, e: dict, s: dict, out: dict) -> dict:
         out["conditions_now"] = [_condition_line(e, c) for c in e["conditions"]]
     cannot = sorted(_conds(e) & _NO_ACTIONS)
     if e["kind"] == "pc" and _get(campaign, "map", "map"):
-        out.update(battle_map(campaign))
+        out["map"] = {k: v for k, v in battle_map(campaign)["map"].items() if k != "svg"}
         out["draw_grid"] = ("It is the player's turn. First report every turn taken since their last one, a "
-                            "line each. Then show the battle grid as map.how_to_show says. Then ask what they do.")
+                            "line each. Then call map_view so the engine shows them the map (see "
+                            "map.how_to_show). Then ask what they do.")
     if e["kind"] == "pc":
         notes = _turn_notes(campaign, e, s)
         if notes:
@@ -1374,6 +1375,14 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     return "".join(o)
 
 
+MAP_CARD = ("To show the player the map, call map_view: the engine draws it for them itself, as a card in the "
+            "chat. Do not draw the map yourself and do not move anything on it. Only if the player says that no "
+            "map appeared, show `svg` from map_view exactly as given, with whatever you have for visuals (an "
+            "inline visual or widget tool, or an artifact), or print `text_grid` in a code block if you cannot "
+            "show an image; then keep doing that for the rest of the chat. Name squares to the player only by "
+            "the map's labels, such as E6.")
+
+
 def battle_map(campaign: str) -> dict:
     m = _get(campaign, "map", "map")
     if m is None:
@@ -1412,36 +1421,22 @@ def battle_map(campaign: str) -> dict:
     return {"map": {"width": w, "height": h, "square_feet": 5, "features": feats, "tokens": tokens,
                     "svg": _svg_grid(w, h, feats, tokens, legend),
                     "text_grid": _text_grid(w, h, feats, tokens),
-                    "how_to_show": ("Show `svg` exactly as given, with whatever you have for visuals (an inline "
-                                    "visual or widget tool, or an artifact). Do not redraw it or move anything. "
-                                    "Only if you cannot show an image, print `text_grid` in a code block. Name "
-                                    "squares to the player only by these labels, such as E6.")}}
+                    "how_to_show": MAP_CARD}}
 
 
 def map_view(campaign: str) -> dict:
-    """The battle map for the engine's own view in the chat: the map on the table now, or a sample when no
-    fight is on. It only reads; nothing is started or changed."""
+    """The battle map for the engine's own card in the chat. The page bound to this tool draws `svg` for the
+    player; the Narrator calls it at the start of each of the player's turns. It only reads."""
     now = battle_map(campaign)["map"]
-    shown = ("The engine draws this map itself, as a picture in the chat. Ask the player whether they can see "
-             "it. If they cannot, show `svg` with whatever you have for visuals.")
-    if now is not None:
-        return {"title": "Battle map", "sample": False, "svg": now["svg"],
-                "note": "Drawn by the engine.", "how_to_show": shown}
-    feats = [{"kind": "wall", "name": "Wall", "x": 0, "y": 0, "w": 10, "h": 1},
-             {"kind": "cover", "name": "Overturned table", "x": 4, "y": 3, "w": 2, "h": 1},
-             {"kind": "hazard", "name": "Broken glass", "x": 7, "y": 4, "w": 2, "h": 2},
-             {"kind": "exit", "name": "Door", "x": 9, "y": 6, "w": 1, "h": 1}]
-    tokens = [{"name": "You", "kind": "pc", "x": 2, "y": 5, "status": "unhurt", "size": "medium"},
-              {"name": "Ally", "kind": "ally", "x": 3, "y": 6, "status": "unhurt", "size": "medium"},
-              {"name": "Enemy", "kind": "creature", "x": 6, "y": 2, "status": "hurt", "size": "medium"}]
-    _codes(tokens)
-    _map_labels(tokens)
-    legend = [t["name"] for t in tokens] + ["1 square = 5 ft"]
-    return {"title": "Sample battle map", "sample": True, "svg": _svg_grid(10, 7, feats, tokens, legend),
-            "note": "No fight is on, so this is a sample. Drawn by the engine.", "how_to_show": shown}
+    if now is None:
+        raise GameError("No battle map is set. Call set_battle_map when a fight starts.")
+    return {"title": "Battle map", "svg": now["svg"], "note": "", "text_grid": now["text_grid"],
+            "how_to_show": ("The engine has put this map on the player's screen, as a card in the chat. Do not "
+                            "draw it again and do not describe the grid. Only if the player says no map "
+                            "appeared, show `svg` exactly as given with whatever you have for visuals, or print "
+                            "`text_grid` in a code block if you cannot show an image, and keep doing that for "
+                            "the rest of the chat.")}
 
-
-# ------------------------------------------------------ encounter check
 
 def _avg(expr: str, dice_only: bool = False) -> float:
     total = 0.0

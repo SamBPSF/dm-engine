@@ -124,6 +124,9 @@ t = g.next_turn(C3)
 assert t["now_acting"]["name"] == "Wolf" and "map" not in t
 t = g.next_turn(C3)
 assert t["now_acting"]["name"] == "Vilik" and t["map"]["tokens"] and "draw_grid" in t
+# the player's turn says where everything is and sends the Narrator to map_view; the drawing is not in it
+assert "svg" not in t["map"] and t["map"]["text_grid"] and "map_view" in t["draw_grid"]
+assert "map_view" in t["map"]["how_to_show"]
 
 # skill checks: stakes are committed before the roll and come back unchanged
 C4 = "story"
@@ -1010,13 +1013,17 @@ for bad in ("call: restore_campaign {}", "call: encounter_check {oops}", 'call: 
         pass
 assert "open_sealed" in g.session_start(CC)["if_a_tool_is_missing"]
 
-# the engine's own map view: the map of the fight that is on, or a sample when there is none. It only reads:
-# asking about a campaign that does not exist shows the sample and creates nothing
+# the engine's own map card: map_view hands the page the drawing of the fight that is on, and tells the
+# Narrator not to draw it again. It only reads: with no fight on it says so and creates nothing
 view = g.map_view(CC)
-assert view["sample"] is False and view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map"
+assert view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map" and view["text_grid"]
+assert "Do not draw it again" in view["how_to_show"]
 known = g._campaign_names(True)
-view = g.map_view("no-such-campaign")
-assert view["sample"] is True and view["svg"].startswith("<svg") and view["svg"].count('class="token"') == 3
-assert "sample" in view["note"] and g._campaign_names(True) == known and "no-such-campaign" not in known
+try:
+    g.map_view("no-such-campaign")
+    raise AssertionError("a map was shown where no fight is on")
+except g.GameError:
+    pass
+assert g._campaign_names(True) == known and "no-such-campaign" not in known
 
 print("all engine checks passed")
