@@ -108,7 +108,7 @@ assert len(m["map"]["tokens"]) == 2
 mv = g.move_token(C3, "Wolf", 4, 7)
 assert mv["distance_feet"] == 10 and mv["square"] == "E8"
 bm = g.battle_map(C3)["map"]
-assert bm["svg"].startswith("<svg") and bm["svg"].endswith("</svg>") and ">E<" in bm["svg"]
+assert bm["svg"].startswith("<svg") and bm["svg"].endswith("</svg>") and ">Vilik<" in bm["svg"] and ">Wolf<" in bm["svg"]
 assert bm["text_grid"].splitlines()[0].split()[:3] == ["A", "B", "C"]
 assert [t["square"] for t in bm["tokens"] if t["name"] == "Vilik"] == ["F8"]
 assert bm["features"][0]["squares"] == "H5-I5"
@@ -1016,7 +1016,7 @@ view = g.map_view(CC)
 assert view["sample"] is False and view["svg"] == g.battle_map(CC)["map"]["svg"] and view["title"] == "Battle map"
 known = g._campaign_names(True)
 view = g.map_view("no-such-campaign")
-assert view["sample"] is True and view["svg"].startswith("<svg") and view["svg"].count("<circle") == 3
+assert view["sample"] is True and view["svg"].startswith("<svg") and view["svg"].count('class="token"') == 3
 assert "sample" in view["note"] and g._campaign_names(True) == known and "no-such-campaign" not in known
 
 print("all engine checks passed")

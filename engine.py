@@ -1255,6 +1255,41 @@ def _codes(tokens: list[dict]) -> None:
             t["code"] = letter if len(group) == 1 or (n == 1 and t["kind"] == "pc") else f"{letter}{n}"
 
 
+_TITLES = {"maitre", "maître", "master", "mistress", "lord", "lady", "sir", "dame", "captain", "capt", "doctor",
+           "dr", "father", "mother", "sister", "brother", "madame", "monsieur", "mademoiselle", "count", "countess",
+           "baron", "baroness", "duke", "duchess", "prince", "princess", "king", "queen", "inspector", "professor"}
+
+
+def _map_labels(tokens: list[dict]) -> None:
+    """Give each token a short name to print on it, one or two lines: a person's name without a title
+    ("Maitre Tissandier" -> Tissandier), and for a numbered group the word that tells them apart plus the
+    letter ("Tin Swordsman A" -> Swordsman / A). An entity's own map_label wins."""
+    words = {id(t): [w for w in t["name"].replace(",", " ").split()] or ["?"] for t in tokens}
+    for t in tokens:
+        if t.get("map_label"):
+            t["label"] = str(t["map_label"]).split("\n")[:2]
+            continue
+        ws = words[id(t)]
+        others = [words[id(o)] for o in tokens if o is not t and words[id(o)][0].lower() == ws[0].lower()]
+        if others:  # drop the words every token of this kind shares ("Tin")
+            n = 0
+            while n < len(ws) - 1 and all(len(o) > n and o[n].lower() == ws[n].lower() for o in others):
+                n += 1
+            ws = ws[n:]
+        while len(ws) > 1 and ws[0].lower().rstrip(".") in _TITLES:
+            ws = ws[1:]
+        tag = ws[-1] if len(ws) > 1 and (len(ws[-1]) <= 2 or ws[-1].isdigit()) else ""
+        main = ws[0] if not tag else ws[-2]
+        if "-" in main and not tag and len(main) > 7:  # Gros-Louis -> Gros- / Louis
+            a, b = main.split("-", 1)
+            t["label"] = [a + "-", b]
+        elif not tag and 7 < len(main) <= 13:  # Seraphine -> Sera- / phine: whole name, bigger type
+            cut = (len(main) + 1) // 2
+            t["label"] = [main[:cut] + "-", main[cut:]]
+        else:
+            t["label"] = [main] + ([tag] if tag else [])
+
+
 def _text_grid(w: int, h: int, feats: list[dict], tokens: list[dict]) -> str:
     cells = [[" . " for _ in range(w)] for _ in range(h)]
     for f in feats:
@@ -1320,10 +1355,19 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
         span = 2 if t.get("size") in ("large", "huge") else 1
         cx, cy = left + t["x"] * c + span * c / 2, top + t["y"] * c + span * c / 2
         extra = ' stroke-dasharray="3 2"' if t["status"] in ("down and dying",) else ""
-        o.append(f'<circle cx="{cx}" cy="{cy}" r="{span * c / 2 - 3}" fill="{fill}" stroke="{stroke}" '
+        side = span * c - 4
+        o.append(f'<rect class="token" x="{cx - side / 2}" y="{cy - side / 2}" width="{side}" height="{side}" '
+                 f'rx="{side / 4:.1f}" fill="{fill}" stroke="{stroke}" '
                  f'stroke-width="{2.5 if t["kind"] == "pc" else 1}"{extra}/>')
-        o.append(f'<text x="{cx}" y="{cy}" font-size="{13 if c >= 30 else 11}" font-weight="500" fill="{ink}" '
-                 f'text-anchor="middle" dominant-baseline="central">{_xml(t["code"])}</text>')
+        label = t.get("label") or [t["code"]]
+        room = side - 5
+        size = max(8.0, min(12.0, min(room / (0.52 * max(1, len(s))) for s in label), side / (len(label) * 1.3)))
+        fit = max(3, int(room / (0.52 * size) + 0.01))
+        label = [s if len(s) <= fit else s[: fit - 1] + "." for s in label]
+        for i, text in enumerate(label):
+            ty = cy + (i - (len(label) - 1) / 2) * size * 1.15
+            o.append(f'<text x="{cx}" y="{ty:.1f}" font-size="{size:.1f}" font-weight="500" fill="{ink}" '
+                     f'text-anchor="middle" dominant-baseline="central">{_xml(text)}</text>')
     for n, text in enumerate(lines):
         o.append(f'<text x="{left}" y="{top + h * c + 24 + 18 * n}" font-size="12" fill="#888780">{_xml(text)}</text>')
     o.append("</svg>")
@@ -1341,8 +1385,10 @@ def battle_map(campaign: str) -> dict:
         if e is None or _status(e) == "dead":
             continue
         tokens.append({"name": e["name"], "kind": e["kind"], "x": xy[0], "y": xy[1], "square": _label(*xy),
-                       "status": _status(e), "size": e.get("size", "medium")})
+                       "status": _status(e), "size": e.get("size", "medium"),
+                       **({"map_label": e["map_label"]} if e.get("map_label") else {})})
     _codes(tokens)
+    _map_labels(tokens)
     pc_id = next((id for id in m["positions"] if (_get(campaign, "entity", id) or {}).get("kind") == "pc"), None)
     if pc_id:
         pc = _get(campaign, "entity", pc_id)
@@ -1360,7 +1406,7 @@ def battle_map(campaign: str) -> dict:
         f["squares"] = _label(f["x"], f["y"]) + ("" if f["w"] == f["h"] == 1 else
                                                  "-" + _label(f["x"] + f["w"] - 1, f["y"] + f["h"] - 1))
         feats.append(f)
-    legend = [f"{t['code']} {t['name']}" + (" (you)" if t["kind"] == "pc" else "")
+    legend = [t["name"] + (" (you)" if t["kind"] == "pc" else "")
               + ("" if t["status"] in ("unhurt", "hurt") else f", {t['status']}") for t in tokens]
     legend.append("1 square = 5 ft")
     return {"map": {"width": w, "height": h, "square_feet": 5, "features": feats, "tokens": tokens,
@@ -1389,7 +1435,8 @@ def map_view(campaign: str) -> dict:
               {"name": "Ally", "kind": "ally", "x": 3, "y": 6, "status": "unhurt", "size": "medium"},
               {"name": "Enemy", "kind": "creature", "x": 6, "y": 2, "status": "hurt", "size": "medium"}]
     _codes(tokens)
-    legend = [f"{t['code']} {t['name']}" for t in tokens] + ["1 square = 5 ft"]
+    _map_labels(tokens)
+    legend = [t["name"] for t in tokens] + ["1 square = 5 ft"]
     return {"title": "Sample battle map", "sample": True, "svg": _svg_grid(10, 7, feats, tokens, legend),
             "note": "No fight is on, so this is a sample. Drawn by the engine.", "how_to_show": shown}
 
