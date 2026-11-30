@@ -108,13 +108,14 @@ def _run(fn, *args, **kwargs):
 apps = Apps()
 MAP_VIEW = "ui://dm-engine/battle-map.html"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.html"), encoding="utf-8") as _page:
-    # The page declares nothing it may load from outside itself. Declaring the engine's own address here, so
-    # that the page could fetch a map's painting, coincided with the card no longer appearing in Claude at
-    # all (30 Nov 2026). Set MAP_CARD_CSP=1 to declare it again and test.
+    # The page may fetch one kind of thing from outside itself: a map's painting, from this engine's own
+    # address. The card was once suspected of not appearing because of this declaration; it turned out that
+    # the Claude app on a PC was not showing the card at all, with or without it. MAP_CARD_CSP=0 leaves the
+    # declaration out, for testing.
     apps.add_html_resource(MAP_VIEW, _page.read(), name="Battle map",
                            description="The battle map, drawn by the engine.",
                            csp=(ResourceCsp(resource_domains=[engine._public_base()])
-                                if os.environ.get("MAP_CARD_CSP") and engine._public_base() else None))
+                                if os.environ.get("MAP_CARD_CSP", "1") != "0" and engine._public_base() else None))
 
 
 @apps.tool(resource_uri=MAP_VIEW)
