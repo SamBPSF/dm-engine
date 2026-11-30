@@ -11,18 +11,20 @@
   #wrap { padding: 10px 8px; min-height: 60px; }
   #title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
   #map svg { display: block; width: 100%; height: auto; }
-  #note { font-size: 12px; margin: 6px 0 0; color: var(--color-text-secondary, #73726c); }
+  #note { font-size: 12px; margin: 6px 0 0; color: var(--color-text-secondary, #73726c); white-space: pre-line; }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <p id="title">Battle map</p>
+  <p id="title"></p>
   <div id="map"></div>
   <p id="note">Waiting for the engine.</p>
 </div>
 <script>
-// The engine's own view of the battle map, shown inside the chat (an MCP App). It speaks the small part of
-// the MCP Apps protocol it needs by hand, so the page stays a few kilobytes and loads nothing from outside.
+// The engine's own card, shown inside the chat (an MCP App): the battle map, or a picture the Narrator has
+// had painted. It draws whatever the engine sends as `svg`, under `title`, with `note` beneath. It speaks the
+// small part of the MCP Apps protocol it needs by hand, so the page stays a few kilobytes and loads nothing
+// from outside but the engine's own paintings.
 (function () {
   "use strict";
   var host = window.parent, nextId = 1, waiting = {}, lastW = 0, lastH = 0, queued = false;
@@ -81,7 +83,8 @@
     }
     if (data && data.result && !data.svg) data = data.result;
     if (!data || !data.svg) {
-      note.textContent = (data && data.error) || "The engine sent no map.";
+      document.getElementById("title").textContent = (data && data.title) || "";
+      note.textContent = (data && data.error) || "The engine sent nothing to show.";
     } else {
       document.getElementById("title").textContent = data.title || "Battle map";
       document.getElementById("map").innerHTML = data.svg;
@@ -99,6 +102,14 @@
       if (!asked) return;
       delete waiting[m.id];
       if (m.error) asked.reject(m.error); else asked.resolve(m.result);
+    } else if (m.method === "ui/notifications/tool-input") {
+      // A picture takes a while to paint: say what is coming while the player waits for it.
+      var args = m.params && m.params.arguments;
+      if (args && args.title && !document.getElementById("map").firstChild) {
+        document.getElementById("title").textContent = String(args.title);
+        document.getElementById("note").textContent = "Painting this now. It takes about a quarter of a minute.";
+        reportSize();
+      }
     } else if (m.method === "ui/notifications/tool-result") {
       show(m.params);
     } else if (m.method === "ui/notifications/host-context-changed") {
@@ -123,7 +134,7 @@
       watcher.observe(document.body);
     }
   }, function (error) {
-    document.getElementById("note").textContent = "The chat did not start the map view: " + (error && error.message || "unknown error");
+    document.getElementById("note").textContent = "The chat did not start the engine's card: " + (error && error.message || "unknown error");
   });
 })();
 </script>

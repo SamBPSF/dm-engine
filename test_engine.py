@@ -1312,4 +1312,64 @@ os.environ.pop("GEMINI_DAILY_IMAGES")
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
+# pictures for the player: a scene or a handout, painted once, kept under its title and shown on the card
+PX = "pictures"
+g.set_setting_notes(PX, "Harrowmere", "Fog, candlelight and old money.")
+g.upsert_entity(PX, "Mara Ellery", "pc", {"max_hp": 20, "ac": 12})
+try:
+    g.illustrate(PX, "The causeway", "a long causeway over black water")
+    raise AssertionError("a picture was painted with no key set")
+except g.GameError as e:
+    assert "GEMINI_API_KEY" in str(e)
+os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
+asked = []
+g._gemini_image = lambda prompt, aspect, plan=b"", model="": (asked.append((prompt, aspect, model))
+                                                            or (big, "image/png", model or "the-default"))
+before = len(os.listdir(g.ART_DIR))
+shown = g.illustrate(PX, "The causeway", "a long causeway over black water, a lit gatehouse at its far end",
+                     caption="The only way in.")
+assert shown["painted"] and shown["title"] == "The causeway" and shown["note"] == "The only way in."
+assert asked[-1][1:] == ("16:9", "") and asked[-1][0].startswith("An illustration") and "black water" in asked[-1][0]
+assert "Harrowmere" in asked[-1][0] and "No writing" in asked[-1][0]                       # the campaign's own mood
+assert shown["link"].startswith("https://engine.test/art/") and shown["link"].endswith(".jpg")
+assert f'<image href="{shown["link"]}"' in shown["svg"] and 'viewBox="0 0 680 ' in shown["svg"]
+xml.dom.minidom.parseString(shown["svg"])
+assert os.path.exists(os.path.join(g.ART_DIR, shown["link"].rsplit("/", 1)[1])) and "link" in shown["how_to_show"]
+assert shown["painted_in_the_last_day"] == before + 1
+# the same title shows the same picture again, and says so if something else was asked for under it
+again = g.illustrate(PX, "the  Causeway")
+assert again["shown_again"] and not again["painted"] and again["link"] == shown["link"] and len(asked) == 1
+assert "kept" not in again and "another title" in g.illustrate(PX, "The causeway", "a drawbridge instead")["kept"]
+fresh = g.illustrate(PX, "The causeway", "a drawbridge instead", repaint=True, model="fast", shape="square")
+assert fresh["painted"] and fresh["link"] != shown["link"] and asked[-1][1:] == ("1:1", "fast") and fresh["model"] == "fast"
+# a handout is shown flat, carries its writing, and prints the words under the picture
+letter = g.illustrate(PX, "The steward's letter", "a folded letter on cream paper, sealed with black wax",
+                      kind="handout", words="Come at once.\nTell no one.", caption="Found in the coat.")
+assert asked[-1][1] == "3:4" and asked[-1][0].startswith("A handout") and '"Come at once.\nTell no one."' in asked[-1][0]
+assert letter["note"] == "Found in the coat.\n\nIt reads:\nCome at once.\nTell no one."
+assert g._get(PX, "picture", g._slug("The steward's letter"))["kind"] == "handout"
+assert g.illustrate(PX, "A brass key", "an old brass key with a raven's head", kind="object")["painted"]
+assert asked[-1][1] == "1:1" and "no writing that was not asked for" in asked[-1][0]
+assert "It reads" not in g.illustrate(PX, "The yard", "a walled yard in rain", words="ignored for a scene")["note"]
+# reached from a chat with an old tool list there is no card, so the player is given the link
+by_name = g.open_sealed(PX, 'call: illustrate {"title": "The yard"}')
+assert by_name["shown_again"] and "give the player `link`" in by_name["how_to_show"]
+for bad, why in (({"title": ""}, "title"), ({"title": "Nothing yet"}, "Kept: A brass key, The causeway"),
+                 ({"title": "x", "what": "y", "campaign": "no-such-campaign"}, "No campaign")):
+    try:
+        g.illustrate(bad.pop("campaign", PX), **bad)
+        raise AssertionError("a picture that could not be made was accepted")
+    except g.GameError as e:
+        assert why in str(e), str(e)
+os.environ["GEMINI_DAILY_IMAGES"] = str(len(os.listdir(g.ART_DIR)))                        # the day's limit covers these too
+try:
+    g.illustrate(PX, "One too many", "anything")
+    raise AssertionError("painted past the day's limit")
+except g.GameError as e:
+    assert "its limit" in str(e)
+assert g.illustrate(PX, "The causeway")["shown_again"]                                     # a kept one can still be shown
+os.environ.pop("GEMINI_DAILY_IMAGES")
+g._gemini_image = real_painter
+os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
+
 print("all engine checks passed")

@@ -1720,6 +1720,15 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
             + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "") + never)
 
 
+def _painted_today() -> tuple[int, int]:
+    """How many pictures the engine has painted in the last day, and how many it may: maps, portraits and
+    illustrations all count toward the one limit (GEMINI_DAILY_IMAGES)."""
+    os.makedirs(ART_DIR, exist_ok=True)
+    day = time.time() - 86400
+    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+    return made, int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25)
+
+
 def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "") -> dict:
     """Have Gemini paint the place under the battle map's grid, once for the map that is set. `scene` is one
     line on what the place looks like. remove=True takes the painting away again."""
@@ -1730,9 +1739,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
         m.pop("art", None)
         _put(campaign, "map", "map", m)
         return {"painted": False, "next": "The painting is gone. Call map_view to show the plain map."}
-    os.makedirs(ART_DIR, exist_ok=True)
-    limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
-    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+    made, limit = _painted_today()
     if made >= limit:
         raise GameError(f"The engine has painted {made} maps in the last day, which is its limit "
                         f"(GEMINI_DAILY_IMAGES). Show the plain map with map_view.")
@@ -1863,9 +1870,7 @@ def token_art(campaign: str, name: str = "", look: str = "", remove: bool = Fals
             todo.append(k)
     done, made, pictures, model, size, began = [], 0, 0, "", 0, time.time()
     if todo:
-        os.makedirs(ART_DIR, exist_ok=True)
-        limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
-        made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+        made, limit = _painted_today()
         room = max(0, limit - made)
         for k in todo[room:]:
             missed[k["name"]] = (f"the engine has reached its limit of {limit} pictures a day "
@@ -1932,6 +1937,122 @@ def map_view(campaign: str) -> dict:
                             "appeared, show `svg` exactly as given with whatever you have for visuals, or print "
                             "`text_grid` in a code block if you cannot show an image, and keep doing that for "
                             "the rest of the chat.")}
+
+
+# -------------------------------------------------------------- pictures
+
+# Besides the map and the tokens, the Narrator can have a picture painted and shown to the player: a scene,
+# or a handout such as a letter or a map. It is shown on the same card in the chat as the battle map, and
+# kept under its title, so that the same title shows the same picture again.
+_SHAPES = {"wide": "16:9", "tall": "3:4", "square": "1:1"}
+_DOCUMENTS = ("handout", "letter", "note", "document", "map", "notice", "poster", "page", "paper", "card")
+_OBJECTS = ("object", "item", "prop", "thing")
+PICTURE_CARD = ("The engine has put this picture on the player's screen, as a card in the chat. Do not describe "
+                "it again at length and do not try to draw it yourself: carry on with the scene. Only if the "
+                "player says no picture appeared, give them `link` to open.")
+
+
+def _as_picture(data: bytes, mime: str, longest: int = 1600) -> tuple[bytes, str, int, int]:
+    """A painting made ready to show: a JPEG no more than `longest` pixels on its longer side, with its width
+    and height. If it cannot be read as a picture it is kept as it came, and its size is not known."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        if max(im.size) > longest:
+            im.thumbnail((longest, longest))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=88)
+        return out.getvalue(), "jpg", im.size[0], im.size[1]
+    except Exception:
+        return data, {"image/jpeg": "jpg", "image/webp": "webp"}.get(mime, "png"), 0, 0
+
+
+def _picture_prompt(campaign: str, what: str, flat: bool, words: str) -> str:
+    """What to ask the painter for: a scene as the character sees it, or a thing they hold, laid flat."""
+    notes = _get(campaign, "setting", "notes") or {}
+    mood = (" ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300]
+            if isinstance(notes, dict) else "")
+    world = f"World and mood: {mood}. " if mood else ""
+    if flat:
+        says = (f'The writing on it reads exactly this, with this spelling and these line breaks, and nothing '
+                f'else: "{words[:500]}". ' if words else "It bears no writing that was not asked for. ")
+        return ("A handout for a tabletop roleplaying game: " + what + ". It is shown whole and flat, seen from "
+                "straight above and filling the frame, as the real thing from that world would look, worn by "
+                "use. " + says + world + "No hands, nothing else around it, no border, no caption and no watermark.")
+    return ("An illustration for a tabletop roleplaying game: " + what + ". Painted by hand, with atmosphere, "
+            "strong light and shadow and one clear point of focus, as the player's character sees it. " + world
+            + "No writing, no captions, no speech bubbles, no border, no frame and no watermark.")
+
+
+def _picture_card(rec: dict, **more: Any) -> dict:
+    """What the card shows for a picture: the picture at its own shape, its caption and, for a handout with
+    writing on it, the words themselves, in case the painted hand is hard to read."""
+    w, h = rec.get("w") or 0, rec.get("h") or 0
+    if not (w and h):
+        w, h = (int(n) for n in _SHAPES.get(rec.get("shape", ""), "16:9").split(":"))
+    w, h = 680, max(1, round(680 * h / w))
+    link = f"{_public_base()}/art/{rec['file']}"
+    svg = (f'<svg width="100%" viewBox="0 0 {w} {h}" role="img" xmlns="http://www.w3.org/2000/svg">'
+           f'<title>{_xml(rec["title"])}</title><clipPath id="pic"><rect width="{w}" height="{h}" rx="10"/>'
+           f'</clipPath><image href="{_xml(link)}" width="{w}" height="{h}" preserveAspectRatio="xMidYMid slice" '
+           f'clip-path="url(#pic)"/></svg>')
+    note = rec.get("caption", "")
+    if rec.get("words"):
+        note = (note + "\n\n" if note else "") + "It reads:\n" + rec["words"]
+    out = {"title": rec["title"], "svg": svg, "note": note, "link": link, **more, "how_to_show": PICTURE_CARD}
+    if not _public_base():
+        out["warning"] = "The engine does not know its own address (PUBLIC_URL), so the card cannot fetch the picture."
+    return out
+
+
+def illustrate(campaign: str, title: str = "", what: str = "", kind: str = "scene", words: str = "",
+               caption: str = "", shape: str = "", repaint: bool = False, model: str = "") -> dict:
+    """Paint a picture for the player and show it on a card in the chat: a scene, or a handout. `title` heads
+    the card and is what the picture is kept under: the same title shows the same picture again, without
+    painting. `what` says what to paint. kind: scene, or handout (a document or an object, laid flat).
+    `words` is the writing on a handout. shape: wide, tall or square."""
+    if campaign not in _campaign_names(include_hidden=True):
+        raise GameError(f"No campaign called '{campaign}'.")
+    title = " ".join(str(title).split())[:80]
+    if not title:
+        raise GameError("Give the picture a short `title`: it heads the card, and the same title shows the same "
+                        "picture again.")
+    what = " ".join(str(what).split())[:700]
+    rec = _get(campaign, "picture", _slug(title))
+    if rec and not repaint:                                # painted once and kept
+        again: dict[str, Any] = {"painted": False, "shown_again": True}
+        if what and what != rec.get("what"):
+            again["kept"] = ("A picture was already kept under this title and is shown again. For a different "
+                             "picture use another title, or repaint=true to replace this one.")
+        return _picture_card(rec, **again)
+    if not what:
+        kept = sorted(p["title"] for p in _all(campaign, "picture").values())
+        raise GameError(f"No picture is kept as '{title}'. Say `what` to paint."
+                        + (f" Kept: {', '.join(kept[:30])}." if kept else ""))
+    sort = str(kind).lower()
+    document, thing = any(k in sort for k in _DOCUMENTS), any(k in sort for k in _OBJECTS)
+    shape = str(shape).lower().strip()
+    if shape not in _SHAPES:
+        shape = "tall" if document else "square" if thing else "wide"
+    made, limit = _painted_today()
+    if made >= limit:
+        raise GameError(f"The engine has painted {made} pictures in the last day, which is its limit "
+                        f"(GEMINI_DAILY_IMAGES). Tell it in words instead.")
+    words = str(words).strip()[:1500] if document or thing else ""
+    began = time.time()
+    data, mime, used = _gemini_image(_picture_prompt(campaign, what, document or thing, words), _SHAPES[shape],
+                                     b"", model)
+    ready, ext, w, h = _as_picture(data, mime)
+    fname = secrets.token_hex(16) + "." + ext
+    with open(os.path.join(ART_DIR, fname), "wb") as f:
+        f.write(ready)
+    rec = {"title": title, "kind": "handout" if document or thing else "scene", "what": what, "words": words,
+           "caption": " ".join(str(caption).split())[:300], "shape": shape, "file": fname, "w": w, "h": h,
+           "model": used, "made": int(time.time())}
+    _put(campaign, "picture", _slug(title), rec)
+    return _picture_card(rec, painted=True, model=used, seconds=round(time.time() - began, 1),
+                         kilobytes=max(1, len(ready) // 1024), painted_in_the_last_day=made + 1)
 
 
 def _avg(expr: str, dice_only: bool = False) -> float:
@@ -2991,7 +3112,8 @@ def _call_by_name(campaign: str, text: str) -> dict:
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
-        rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art)}
+        rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
+        illustrate)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
@@ -3008,9 +3130,13 @@ def _call_by_name(campaign: str, text: str) -> dict:
     if fn in (lore_shelf, lore_search) and "name" not in args:
         args["name"] = campaign
     try:
-        return fn(**args)
+        out = fn(**args)
     except TypeError as ex:
         raise GameError(f"Wrong arguments for {m.group(1)}: {ex}. It takes: {', '.join(params)}.")
+    if fn is illustrate:                                   # the card belongs to the tool itself, not to this route
+        out["how_to_show"] = ("Reached this way, the picture is not put on the player's screen: give the "
+                              "player `link` to open, on a line of its own.")
+    return out
 
 
 def sealed_index(campaign: str) -> dict:

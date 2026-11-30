@@ -113,7 +113,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "map_view.htm
     # the Claude app on a PC was not showing the card at all, with or without it. MAP_CARD_CSP=0 leaves the
     # declaration out, for testing.
     apps.add_html_resource(MAP_VIEW, _page.read(), name="Battle map",
-                           description="The battle map, drawn by the engine.",
+                           description="The battle map, and pictures of the game, shown by the engine.",
                            csp=(ResourceCsp(resource_domains=[engine._public_base()])
                                 if os.environ.get("MAP_CARD_CSP", "1") != "0" and engine._public_base() else None))
 
@@ -124,6 +124,26 @@ def map_view(campaign: str) -> dict:
     name beside every token. Call it at the start of each of the player's turns in a fight, and whenever
     they ask to see the map. Do not draw the map yourself unless the player says no card appeared."""
     return _run(engine.map_view, campaign)
+
+
+# The same card shows a picture: the page draws whatever the engine sends it.
+@apps.tool(resource_uri=MAP_VIEW)
+def illustrate(campaign: str, title: str, what: str = "", kind: str = "scene", words: str = "",
+               caption: str = "", shape: str = "", repaint: bool = False, model: str = "") -> dict:
+    """Paint a picture and show it to the player, as a card in the chat: a scene, a creature or a person, or
+    a handout such as a letter, a map, a notice or an object. Use it when a picture would add something
+    your words do not: the first sight of a place worth looking at, something strange revealed, a document
+    or object the character now holds. A few in a session at most. It takes about a quarter of a minute,
+    so choose moments that can carry the pause.
+    title: a short name; it heads the card, and the same title shows the same picture again without
+    painting. what: what to paint, in a few plain lines, exactly as the player's character sees it. Paint
+    only what the character has seen, found or been shown: nothing from sealed entries they have not
+    reached, and no clock. kind: scene, or handout (a document or an object, shown flat). words: for a
+    handout, the exact writing on it; it is painted there and printed under the picture. caption: a line to
+    print under the picture. shape: wide, tall or square, when the usual shape for the kind does not suit.
+    repaint=true paints the title anew. Leave model empty; 'fast' asks for the quicker, cheaper painter.
+    The engine shows the picture itself: do not describe it again at length, and do not draw it."""
+    return _run(engine.illustrate, campaign, title, what, kind, words, caption, shape, repaint, model)
 
 
 mcp = MCPServer("dm-engine", instructions=INSTRUCTIONS, version=_build_version(),
