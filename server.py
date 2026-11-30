@@ -224,12 +224,13 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
 
 
 @mcp.tool()
-def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
+def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "") -> dict:
     """Have the battle map painted: Gemini paints the place under the grid, once per fight. Call it after
     set_battle_map and before map_view, with `scene`: one line on what the place looks like, for example
     'candlelit auction room of a decaying chateau, night'. It takes up to half a minute. remove=True takes
-    the painting away."""
-    return _run(engine.map_art, campaign, scene, remove)
+    the painting away. Leave `model` empty: 'pro' asks for Gemini's slower, dearer painter and is only for
+    when the player asks for it."""
+    return _run(engine.map_art, campaign, scene, remove, model)
 
 
 @mcp.tool()

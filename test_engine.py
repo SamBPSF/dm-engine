@@ -1052,12 +1052,12 @@ os.environ.pop("GEMINI_KEY")
 os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test/"
 asked = []
 real_painter = g._gemini_image
-g._gemini_image = lambda prompt, aspect, plan=b"": (asked.append((prompt, aspect, plan))
-                                                    or (b"\x89PNG fake", "image/png", "test-model"))
+g._gemini_image = lambda prompt, aspect, plan=b"", model="": (asked.append((prompt, aspect, plan, model))
+                                                              or (b"\x89PNG fake", "image/png", model or "test-model"))
 assert "map_art" in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [2, 5]})["paint"]
 assert "<image" not in g.battle_map(PM)["map"]["svg"]
 done = g.map_art(PM, "a wet stone quay at night")
-prompt, aspect, plan = asked[-1]
+prompt, aspect, plan, _ = asked[-1]
 # the painter is handed the floor plan as a picture: 14 by 9 squares, a coloured block for each feature
 assert plan[:8] == b"\x89PNG\r\n\x1a\n" and plan[12:16] == b"IHDR"
 assert int.from_bytes(plan[16:20], "big") * 9 == int.from_bytes(plan[20:24], "big") * 14
@@ -1079,7 +1079,7 @@ assert "paint" not in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [3, 5]})
 assert "<image" in g.battle_map(PM)["map"]["svg"]
 g.map_art(PM, remove=True)
 assert "<image" not in g.battle_map(PM)["map"]["svg"]
-g.map_art(PM, "the quay again")
+assert g.map_art(PM, "the quay again", model="pro")["model"] == "pro" and asked[-1][3] == "pro"
 assert "paint" in g.set_battle_map(PM, 10, 9, room[:1], {"Mara Ellery": [3, 5]}) and "<image" not in g.battle_map(PM)["map"]["svg"]
 # a day's paintings are limited, and a map that is not set cannot be painted
 os.environ["GEMINI_DAILY_IMAGES"] = "2"

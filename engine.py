@@ -1456,6 +1456,7 @@ def battle_map(campaign: str) -> dict:
 
 ART_DIR = os.path.join(DATA_DIR, "art")
 GEMINI_MODELS = ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image")
+GEMINI_PRO_MODELS = ("gemini-3-pro-image", "gemini-3-pro-image-preview")   # slower and dearer; asked for as "pro"
 
 
 def _public_base() -> str:
@@ -1509,7 +1510,7 @@ def _plan_png(m: dict) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def _gemini_image(prompt: str, aspect: str, plan: bytes = b"") -> tuple[bytes, str, str]:
+def _gemini_image(prompt: str, aspect: str, plan: bytes = b"", model: str = "") -> tuple[bytes, str, str]:
     """Ask Gemini for one picture: its bytes, its type and the model that made it. The key travels in a
     header and is never part of an error."""
     import base64
@@ -1522,8 +1523,9 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"") -> tuple[bytes, s
                         + (f"It can see these variables with a similar name: {', '.join(near)}." if near else
                            "It can see no variable with GEMINI or GOOGLE in its name: the variable may be on "
                            "another service, project or environment, or not yet deployed."))
-    wanted = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
-    models = ([wanted] if wanted else []) + [m for m in GEMINI_MODELS if m != wanted]
+    wanted = (model or os.environ.get("GEMINI_IMAGE_MODEL", "")).strip()
+    first = list(GEMINI_PRO_MODELS) if wanted.lower() == "pro" else [wanted] if wanted else []
+    models = first + [m for m in GEMINI_MODELS if m not in first]       # the usual ones stand behind any choice
     parts = [{"text": prompt}]
     if plan:                                                 # the picture to restyle goes first
         parts.insert(0, {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(plan).decode()}})
@@ -1597,7 +1599,7 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
             + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "") + never)
 
 
-def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
+def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "") -> dict:
     """Have Gemini paint the place under the battle map's grid, once for the map that is set. `scene` is one
     line on what the place looks like. remove=True takes the painting away again."""
     m = _get(campaign, "map", "map")
@@ -1618,7 +1620,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
     aspect = min(shapes, key=lambda k: abs(shapes[k] - m["width"] / m["height"]))
     began = time.time()
     data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect,
-                                      _plan_png(m) if m.get("features") else b"")
+                                      _plan_png(m) if m.get("features") else b"", model)
     name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
     with open(os.path.join(ART_DIR, name), "wb") as f:
         f.write(data)
