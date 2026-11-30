@@ -8,7 +8,7 @@
   html, body { margin: 0; background: transparent; }
   body { font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
          color: var(--color-text-primary, #141413); }
-  #wrap { padding: 10px 8px; }
+  #wrap { padding: 10px 8px; min-height: 60px; }
   #title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
   #map svg { display: block; width: 100%; height: auto; }
   #note { font-size: 12px; margin: 6px 0 0; color: var(--color-text-secondary, #73726c); }
@@ -37,22 +37,28 @@
     });
   }
 
-  // Tell the host how tall the page is, the way the official client does, so the card fits the map.
+  // Tell the host how tall the page is, so the card fits the map. The page is measured at once as well as
+  // on the next frame and a little later: a frame the host has not yet made visible may never be given a
+  // next frame, and a card that never reports a height stays invisible (seen in the Claude app on a PC).
+  function measure() {
+    var root = document.documentElement, was = root.style.height;
+    root.style.height = "max-content";
+    var h = Math.ceil(root.getBoundingClientRect().height);
+    root.style.height = was;
+    var w = Math.ceil(window.innerWidth);
+    if (!w) { w = 0; h = 360; }                       // not laid out yet: ask for room, then correct it
+    if (h > 0 && (w !== lastW || h !== lastH)) {
+      lastW = w; lastH = h;
+      notify("ui/notifications/size-changed", { width: w, height: h });
+    }
+  }
   function reportSize() {
+    measure();
+    setTimeout(measure, 150);
+    setTimeout(measure, 800);
     if (queued) return;
     queued = true;
-    requestAnimationFrame(function () {
-      queued = false;
-      var root = document.documentElement, was = root.style.height;
-      root.style.height = "max-content";
-      var h = Math.ceil(root.getBoundingClientRect().height);
-      root.style.height = was;
-      var w = Math.ceil(window.innerWidth);
-      if (w !== lastW || h !== lastH) {
-        lastW = w; lastH = h;
-        notify("ui/notifications/size-changed", { width: w, height: h });
-      }
-    });
+    requestAnimationFrame(function () { queued = false; measure(); });
   }
 
   function applyContext(context) {
