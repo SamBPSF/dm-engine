@@ -222,7 +222,9 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     features: [{name, kind: cover|hazard|wall|exit|other, x, y, w, h}]. positions: {combatant name: [x, y]}.
     A creature bigger than Medium fills a block of squares, from `size` on its sheet: Large 2x2, Huge 3x3,
     Gargantuan 4x4. Give its top-left square. If part of it would be off the map the engine moves it in
-    to fit; the token list shows where it stands (`square`) and every square it fills (`fills`)."""
+    to fit; the token list shows where it stands (`square`) and every square it fills (`fills`).
+    The result says when the place and the tokens can be painted (`paint`, `portraits`): do both, with
+    map_art and token_art, before the first map_view."""
     return _run(engine.set_battle_map, campaign, width, height, features, positions)
 
 
@@ -237,12 +239,18 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
 
 
 @mcp.tool()
-def token_art(campaign: str, name: str, look: str = "", remove: bool = False) -> dict:
-    """Have a combatant's token painted: Gemini paints a small portrait from `look`, one line on what they
-    look like to the player's character. It is painted once and kept, and everything of the same kind (the
-    same name but for a final letter or number) shares it. Takes about ten seconds. remove=True goes back
-    to the plain token."""
-    return _run(engine.token_art, campaign, name, look, remove)
+def token_art(campaign: str, name: str = "", look: str = "", remove: bool = False,
+              looks: dict[str, str] | None = None, repaint: bool = False) -> dict:
+    """Have the tokens on the battle map painted: Gemini paints a small portrait for each combatant.
+    Call it when set_battle_map or move_token offers it (`portraits`), before map_view. looks: {name: one
+    line on what they look like to the player's character at this moment}. Describe only what the
+    character can see: a disguise as it appears, not what is under it. name and look do the same for one
+    combatant. Everything of the same kind (the same name but for a final letter or number) shares a
+    picture, so name one of each kind. Whoever already has a portrait keeps it: each is painted once and
+    kept for later fights. repaint=true paints someone anew, for when the player wants them to look
+    different. Several are painted at once, in about ten seconds. remove=true goes back to the plain
+    token."""
+    return _run(engine.token_art, campaign, name, look, remove, looks, repaint)
 
 
 @mcp.tool()

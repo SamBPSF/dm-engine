@@ -1237,4 +1237,79 @@ for nm in ("Bandit", "Hill Titan"):
 assert shots == [(192, 192), (384, 384)]
 g._gemini_image = real_painter
 
+# portraits in play: a fight offers them, one call paints every kind, and each is painted once and kept
+PL = "play"
+cast = (("Mara Ellery", "pc"), ("Brannoch", "ally"), ("Crypt Ghoul A", "creature"), ("Crypt Ghoul B", "creature"),
+        ("The Bone Warden", "creature"))
+for nm, kd in cast:
+    g.upsert_entity(PL, nm, kd, {"max_hp": 20, "ac": 12})
+spots = {"Mara Ellery": [1, 1], "Brannoch": [1, 2], "Crypt Ghoul A": [4, 2], "Crypt Ghoul B": [5, 2], "The Bone Warden": [6, 4]}
+assert "portraits" not in g.set_battle_map(PL, 8, 6, [], spots)                            # no key, no offer
+os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
+offer = g.set_battle_map(PL, 8, 6, [], spots)["portraits"]
+assert offer["no_portrait_yet"] == ["Mara Ellery", "Brannoch", "Crypt Ghoul A", "The Bone Warden"]   # one of each kind
+assert "token_art" in offer["how"] and "open_sealed" in offer["how"] and "can see" in offer["how"]
+asked = []
+
+
+def painter(prompt, aspect, plan=b"", model=""):
+    asked.append((prompt, aspect, model))
+    if "refuse me" in prompt:
+        raise g.GameError("Gemini did not paint the picture. m: answered without a picture")
+    return big, "image/png", "m"
+
+
+g._gemini_image = painter
+file_of = lambda n: (g.get_entity(PL, n).get("token_art") or {}).get("file")  # noqa: E731
+before = len(os.listdir(g.ART_DIR))
+done = g.token_art(PL, looks={"Mara Ellery": "a woman in a travelling coat", "Brannoch": "a bearded man-at-arms",
+                              "Crypt Ghoul A": "a gaunt grey ghoul", "Crypt Ghoul B": "the same again",
+                              "The Bone Warden": "a towering skeleton in corroded plate"})
+assert done["painted"] and sorted(done["tokens"]) == sorted(n for n, _ in cast) and "not_painted" not in done
+assert len(asked) == 4 and {a[1:] for a in asked} == {("1:1", "fast")}                    # the two ghouls are one picture
+assert any("bearded man-at-arms" in a[0] for a in asked) and not any("the same again" in a[0] for a in asked)
+assert done["painted_in_the_last_day"] == before + 4 == len(os.listdir(g.ART_DIR))
+assert file_of("Crypt Ghoul A") == file_of("Crypt Ghoul B") != file_of("Mara Ellery")
+assert "portraits" not in g.set_battle_map(PL, 8, 6, [], spots)                            # everyone has one now
+assert g.battle_map(PL)["map"]["svg"].count("<clipPath") == 5
+# someone joining later: one of a kind already painted shares its picture, a new kind is offered
+g.upsert_entity(PL, "Crypt Ghoul C", "creature", {"max_hp": 20, "ac": 12})
+g.upsert_entity(PL, "Bandit", "creature", {"max_hp": 11, "ac": 12})
+assert "portraits" not in g.move_token(PL, "Crypt Ghoul C", 2, 4) and file_of("Crypt Ghoul C") == file_of("Crypt Ghoul A")
+assert g.move_token(PL, "Bandit", 3, 5)["portraits"]["no_portrait_yet"] == ["Bandit"] and len(asked) == 4
+assert "portraits" not in g.move_token(PL, "Bandit", 3, 4)                                 # asked for once, when it arrives
+# whoever has a portrait keeps it, unless a repaint is asked for
+mara = file_of("Mara Ellery")
+again = g.token_art(PL, looks={"Mara Ellery": "someone else entirely", "Bandit": "a scarred bandit"})
+assert again["tokens"] == ["Bandit"] and again["kept_their_portrait"] == ["Mara Ellery"] and file_of("Mara Ellery") == mara
+kept = g.token_art(PL, "Mara Ellery", "someone else entirely")
+assert not kept["painted"] and "repaint" in kept["note"] and len(asked) == 5
+assert g.token_art(PL, "Mara Ellery", "a woman in a red cloak", repaint=True)["tokens"] == ["Mara Ellery"]
+assert file_of("Mara Ellery") != mara and "red cloak" in asked[-1][0]
+# one that cannot be painted does not stop the others, and a wrong name is reported
+for nm in ("Old Lamplighter", "Marsh Ogre", "Hill Titan"):
+    g.upsert_entity(PL, nm, "creature", {"max_hp": 20, "ac": 12})
+mixed = g.token_art(PL, looks={"Old Lamplighter": "an old man with a lantern", "Marsh Ogre": "refuse me", "Nobody": "x"})
+assert mixed["tokens"] == ["Old Lamplighter"] and "answered without a picture" in mixed["not_painted"]["Marsh Ogre"]
+assert "no one of that name" in mixed["not_painted"]["Nobody"] and not file_of("Marsh Ogre")
+for bad in ({"looks": {"Nobody": "x"}}, {}, {"looks": {"Marsh Ogre": "refuse me"}}):
+    try:
+        g.token_art(PL, **bad)
+        raise AssertionError("token_art accepted a call that paints no one")
+    except g.GameError:
+        pass
+# the day's limit counts portraits too: what fits is painted and the rest are named
+os.environ["GEMINI_DAILY_IMAGES"] = str(len(os.listdir(g.ART_DIR)) + 1)
+part = g.token_art(PL, looks={"Marsh Ogre": "a hulking ogre", "Hill Titan": "a giant of the hills"})
+assert part["tokens"] == ["Marsh Ogre"] and "its limit" in part["not_painted"]["Hill Titan"] and not file_of("Hill Titan")
+try:
+    g.token_art(PL, "Hill Titan", "a giant of the hills")
+    raise AssertionError("painted past the day's limit")
+except g.GameError as e:
+    assert "its limit" in str(e)
+assert g.token_art(PL, "Crypt Ghoul A", remove=True)["tokens"] == ["Crypt Ghoul A", "Crypt Ghoul B", "Crypt Ghoul C"]
+os.environ.pop("GEMINI_DAILY_IMAGES")
+g._gemini_image = real_painter
+os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
+
 print("all engine checks passed")

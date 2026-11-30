@@ -1202,11 +1202,16 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     if old.get("art") and (old.get("width"), old.get("height"), old.get("features")) == (width, height, features):
         m["art"] = old["art"]                              # the same room laid out again keeps its painting
     _put(campaign, "map", "map", m)
+    _share_portraits(campaign, list(m["positions"]))      # a newcomer of a kind already painted
     out = battle_map(campaign)
-    if _gemini_key() and "art" not in m:
-        out["paint"] = ("This map can be painted. Call map_art with `scene`, one line on what the place looks "
-                        "like, before you call map_view. If you have no map_art tool, call open_sealed with the "
-                        "key: call: map_art {\"scene\": \"<the line>\"}")
+    if _gemini_key():
+        if "art" not in m:
+            out["paint"] = ("This map can be painted. Call map_art with `scene`, one line on what the place "
+                            "looks like, before you call map_view. If you have no map_art tool, call "
+                            "open_sealed with the key: call: map_art {\"scene\": \"<the line>\"}")
+        plain = _unpainted(campaign, list(m["positions"]))
+        if plain:
+            out["portraits"] = _portrait_offer(plain)
     return out
 
 
@@ -1285,12 +1290,16 @@ def move_token(campaign: str, name: str, x: int, y: int) -> dict:
     m["positions"][e["id"]] = at
     _put(campaign, "map", "map", m)
     feet = None if old is None else 5 * max(abs(old[0] - at[0]), abs(old[1] - at[1]))
-    out = {"moved": e["name"], "to": at, "square": _label(*at), "distance_feet": feet}
+    out: dict[str, Any] = {"moved": e["name"], "to": at, "square": _label(*at), "distance_feet": feet}
     if span > 1:
         out["fills"] = _block((at[0], at[1], span))
         if at != asked:
             out["note"] = (f"{e['name']} is {span} squares across, so its top-left square is {_label(*at)}, not "
                            f"{_label(*asked)}: that keeps all of it on the map.")
+    if old is None:                                        # someone joining the fight
+        _share_portraits(campaign, [e["id"]])
+        if _gemini_key() and _unpainted(campaign, [e["id"]]):
+            out["portraits"] = _portrait_offer([e["name"]])
     return out
 
 
@@ -1631,7 +1640,7 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"", model: str = "") 
     key = _gemini_key()
     if not key:
         near = sorted(k for k in os.environ if re.search("GEMINI|GOOGLE|GENAI", k, re.I))   # names only
-        raise GameError("No Gemini key is set on the engine (GEMINI_API_KEY), so maps cannot be painted. "
+        raise GameError("No Gemini key is set on the engine (GEMINI_API_KEY), so nothing can be painted. "
                         + (f"It can see these variables with a similar name: {', '.join(near)}." if near else
                            "It can see no variable with GEMINI or GOOGLE in its name: the variable may be on "
                            "another service, project or environment, or not yet deployed."))
@@ -1674,7 +1683,7 @@ def _gemini_image(prompt: str, aspect: str, plan: bytes = b"", model: str = "") 
                         return base64.b64decode(blob["data"]), kind, model
             said.append(f"{model}: answered without a picture")
             break
-    raise GameError("Gemini did not paint the map. " + " | ".join(said)[:700])
+    raise GameError("Gemini did not paint the picture. " + " | ".join(said)[:700])
 
 
 def _art_prompt(campaign: str, m: dict, scene: str) -> str:
@@ -1768,42 +1777,147 @@ def _same_kind(name: str) -> str:
     return re.sub(r"\s+([A-Za-z]|\d+)$", "", name.strip()).lower()
 
 
-def token_art(campaign: str, name: str, look: str = "", remove: bool = False) -> dict:
-    """Have Gemini paint a portrait for a combatant's token, once. Everything of the same kind (the same name
-    but for a final letter or number) shares it. `look` is one line on what they look like."""
-    e = _entity(campaign, name)
-    same = [x for x in _all(campaign, "entity").values() if _same_kind(x["name"]) == _same_kind(e["name"])]
+def _share_portraits(campaign: str, ids: list[str]) -> None:
+    """Anyone in `ids` whose token has no portrait takes the one their kind already has, so a third ghoul
+    looks like the first two without another painting."""
+    everyone = _all(campaign, "entity")
+    have: dict[str, dict] = {}
+    for x in everyone.values():
+        if x.get("token_art"):
+            have.setdefault(_same_kind(x["name"]), x["token_art"])
+    for id in ids:
+        e = everyone.get(id)
+        if e and not e.get("token_art") and _same_kind(e["name"]) in have:
+            e["token_art"] = dict(have[_same_kind(e["name"])])
+            _put(campaign, "entity", id, e)
+
+
+def _unpainted(campaign: str, ids: list[str]) -> list[str]:
+    """One name for each kind of combatant in `ids` whose token has no portrait."""
+    kinds: dict[str, str] = {}
+    for id in ids:
+        e = _get(campaign, "entity", id)
+        if e and _status(e) != "dead" and not e.get("token_art"):
+            kinds.setdefault(_same_kind(e["name"]), e["name"])
+    return list(kinds.values())
+
+
+def _portrait_offer(names: list[str]) -> dict:
+    """What the Narrator is told when someone on the map has no portrait: who, and how to have them painted."""
+    return {"no_portrait_yet": names,
+            "how": ("These have no portrait on their token. Have them painted before you call map_view, in one "
+                    "call: token_art with `looks`, a line for each on what they look like to the player's "
+                    "character at this moment, for example {\"Crypt Ghoul A\": \"a gaunt grey ghoul in a torn "
+                    "shroud\"}. One of each kind is named here and its fellows share the picture. Describe "
+                    "only what the character can see: a disguise as it appears, not what is under it. For the "
+                    "player's own character, go by their sheet and what the player has said of their looks. "
+                    "Each is painted once and kept for later fights. It takes about ten seconds and can be "
+                    "called alongside map_art. If you have no token_art tool, call open_sealed with the key: "
+                    "call: token_art {\"looks\": {\"<name>\": \"<the line>\"}}")}
+
+
+def token_art(campaign: str, name: str = "", look: str = "", remove: bool = False,
+              looks: dict[str, str] | None = None, repaint: bool = False) -> dict:
+    """Have Gemini paint portraits for combatants' tokens. `looks` is {name: one line on what they look
+    like}; `name` and `look` do the same for one. Everything of the same kind (the same name but for a final
+    letter or number) shares a picture, so each kind is painted once, and whoever already has a portrait
+    keeps it unless `repaint` is set. Several are painted at the same time. remove=True goes back to the
+    plain token."""
+    asked = {str(k): str(v or "") for k, v in (looks or {}).items()}
+    if name:
+        asked.setdefault(name, look)
+    if not asked:
+        raise GameError("Say who to paint: `looks` as {name: one line on what they look like}, or `name` and `look`.")
+    everyone = _all(campaign, "entity")
+    kinds: dict[str, dict] = {}                            # one picture for each kind of combatant asked for
+    missed: dict[str, str] = {}                            # who was not painted, and why
+    for who, line in asked.items():
+        e = everyone.get(_slug(who))
+        if e is None:
+            missed[who] = "no one of that name in this campaign"
+            continue
+        kind = _same_kind(e["name"])
+        kinds.setdefault(kind, {"kind": kind, "name": e["name"], "look": line.strip()[:300],
+                                "same": [x for x in everyone.values() if _same_kind(x["name"]) == kind]})
+    if not kinds:
+        raise GameError(f"No one called {', '.join(asked)} in campaign '{campaign}'. "
+                        f"Known: {', '.join(sorted(everyone)) or 'none yet'}.")
     if remove:
-        for x in same:
-            x.pop("token_art", None)
-            _put(campaign, "entity", x["id"], x)
-        return {"painted": False, "tokens": [x["name"] for x in same]}
-    os.makedirs(ART_DIR, exist_ok=True)
-    limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
-    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
-    if made >= limit:
-        raise GameError(f"The engine has painted {made} pictures in the last day, which is its limit "
-                        f"(GEMINI_DAILY_IMAGES). The token keeps its plain look.")
-    notes = _get(campaign, "setting", "notes") or {}
-    mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
-    prompt = ("A portrait for a game token in a tabletop roleplaying game: the head and shoulders of "
-              f"{look.strip()[:300] or _same_kind(e['name'])}, facing the viewer and filling the frame, hand-painted "
-              "with soft light and strong, simple shapes that read well when very small, on a plain dark "
-              "background. " + (f"World and mood: {mood}. " if mood else "")
-              + "One figure only. No writing, no letters, no border, no frame and no ring.")
-    began = time.time()
-    data, _, model = _gemini_image(prompt, "1:1", b"", "fast")
-    # A token three or four squares wide is shown large enough to need a bigger picture.
-    small, ext = _thumbnail(data, 384 if max(_size_span(x) for x in same) > 2 else 192)
-    fname = secrets.token_hex(16) + "." + ext
-    with open(os.path.join(ART_DIR, fname), "wb") as f:
-        f.write(small)
-    for x in same:
-        x["token_art"] = {"file": fname, "look": look.strip()[:300], "made": int(time.time())}
-        _put(campaign, "entity", x["id"], x)
-    return {"painted": True, "model": model, "seconds": round(time.time() - began, 1),
-            "kilobytes": max(1, len(small) // 1024), "tokens": [x["name"] for x in same],
-            "painted_in_the_last_day": made + 1, "next": "Call map_view to show the player the map."}
+        gone = []
+        for k in kinds.values():
+            for x in k["same"]:
+                x.pop("token_art", None)
+                _put(campaign, "entity", x["id"], x)
+                gone.append(x["name"])
+        return {"painted": False, "tokens": gone}
+    kept, todo = [], []
+    for k in kinds.values():
+        has = next((x["token_art"] for x in k["same"] if x.get("token_art")), None)
+        if has and not repaint:                            # painted once and kept: its fellows share it
+            for x in k["same"]:
+                if not x.get("token_art"):
+                    x["token_art"] = dict(has)
+                    _put(campaign, "entity", x["id"], x)
+            kept += [x["name"] for x in k["same"]]
+        else:
+            todo.append(k)
+    done, made, pictures, model, size, began = [], 0, 0, "", 0, time.time()
+    if todo:
+        os.makedirs(ART_DIR, exist_ok=True)
+        limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
+        made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+        room = max(0, limit - made)
+        for k in todo[room:]:
+            missed[k["name"]] = (f"the engine has reached its limit of {limit} pictures a day "
+                                 f"(GEMINI_DAILY_IMAGES): the token keeps its plain look")
+        todo = todo[:room]
+    if todo:
+        from concurrent.futures import ThreadPoolExecutor
+        notes = _get(campaign, "setting", "notes") or {}
+        mood = (" ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300]
+                if isinstance(notes, dict) else "")
+
+        def ask(k: dict) -> str:
+            return ("A portrait for a game token in a tabletop roleplaying game: the head and shoulders of "
+                    f"{k['look'] or k['kind']}, facing the viewer and filling the frame, hand-painted "
+                    "with soft light and strong, simple shapes that read well when very small, on a plain dark "
+                    "background. " + (f"World and mood: {mood}. " if mood else "")
+                    + "One figure only. No writing, no letters, no border, no frame and no ring.")
+
+        # The painter is asked for all of them at once: a fight's worth of faces takes about as long as one.
+        with ThreadPoolExecutor(max_workers=min(4, len(todo))) as pool:
+            jobs = [(k, pool.submit(_gemini_image, ask(k), "1:1", b"", "fast")) for k in todo]
+            for k, job in jobs:
+                try:
+                    data, _, model = job.result()
+                except Exception as ex:                    # one refusal does not stop the others
+                    missed[k["name"]] = (str(ex) if isinstance(ex, GameError)
+                                         else f"{type(ex).__name__}: {ex}")[:240]
+                    continue
+                # A token three or four squares wide is shown large enough to need a bigger picture.
+                small, ext = _thumbnail(data, 384 if max(_size_span(x) for x in k["same"]) > 2 else 192)
+                fname = secrets.token_hex(16) + "." + ext
+                with open(os.path.join(ART_DIR, fname), "wb") as f:
+                    f.write(small)
+                for x in k["same"]:
+                    x["token_art"] = {"file": fname, "look": k["look"], "made": int(time.time())}
+                    _put(campaign, "entity", x["id"], x)
+                done += [x["name"] for x in k["same"]]
+                pictures, size = pictures + 1, size + len(small)
+    if not done and not kept:
+        raise GameError("No portrait was painted. " + "; ".join(f"{who}: {why}" for who, why in missed.items()))
+    out: dict[str, Any] = {"painted": bool(done), "tokens": done}
+    if done:
+        out.update(model=model, seconds=round(time.time() - began, 1), kilobytes=max(1, size // 1024),
+                   painted_in_the_last_day=made + pictures)
+    if kept:
+        out["kept_their_portrait"] = kept
+        if not done:
+            out["note"] = "They already have portraits, which are kept. Use repaint=true to paint someone anew."
+    if missed:
+        out["not_painted"] = missed
+    out["next"] = "Call map_view to show the player the map."
+    return out
 
 
 def map_view(campaign: str) -> dict:

@@ -136,6 +136,11 @@ Your first idea is usually the same idea as last time. Let the engine pick when 
   so it gets the same treatment.
 - In a fight, between the player's turns, report every combatant's turn in one line: who, what they
   did, the roll if it was against the player, hit or miss, damage. Then show the grid.
+- When a fight starts, set_battle_map says whether the place and the tokens can be painted (`paint`,
+  `portraits`). Do both before the first map_view: map_art with a line on the place, and token_art with
+  a line on what each combatant looks like to the character. Each is painted once: a room keeps its
+  painting, and a person or a kind of creature keeps its portrait in later fights. If the player wants
+  someone to look different, call token_art for them with a new line and repaint.
 - When anyone casts a spell that needs concentration, record it with concentrate, and clear it when
   the spell ends. The engine calls for the save when they take damage.
 - Do not run spells, conditions or features from recollection when anything turns on the detail. Look
