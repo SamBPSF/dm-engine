@@ -1531,6 +1531,34 @@ def get_card(campaign: str, name: str) -> dict:
     return out
 
 
+def _short(text: Any, limit: int) -> str:
+    """Text on one line, cut at a word if it runs past the limit."""
+    s = " ".join(str(text or "").split())
+    if len(s) <= limit:
+        return s
+    return s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "..."
+
+
+CAST_NOTE = ("These are summaries. Before you write about someone, change their card or bring them back, read "
+             "the whole card with get_card: voice, secret, notes and what they remember from play.")
+
+
+def _card_summary(c: dict) -> dict:
+    """A card in a line or two, for the Author's and Reviewer's briefs. Whole cards made a brief too large
+    for a chat to take in one piece once a campaign had a couple of dozen people; get_card has the rest."""
+    out = {"name": c["name"], "attitude": c["attitude"]}
+    if c.get("kind") == "faction":
+        out["kind"] = "faction"
+    if c.get("faction"):
+        out["faction"] = c["faction"]
+    who = _short(c.get("role") or c.get("notes"), 140)
+    if who:
+        out["who"] = who
+    if c.get("want"):
+        out["want"] = _short(c["want"], 120)
+    return out
+
+
 def adjust_attitude(campaign: str, name: str, steps: int, reason: str) -> dict:
     id = _slug(name)
     c = _get(campaign, "card", id)
@@ -2475,7 +2503,8 @@ def author_brief(campaign: str) -> dict:
         "travel_map": _travel(campaign) if _travel(campaign)["places"] else "None yet.",
         "party": [e for e in ents.values() if e["kind"] in ("pc", "ally")],
         "creatures_on_file": [e["name"] for e in ents.values() if e["kind"] in ("npc", "creature")],
-        "cast": list(_all(campaign, "card").values()),
+        "cast": [_card_summary(c) for c in _all(campaign, "card").values()],
+        "cast_note": CAST_NOTE,
         "clocks": list(_all(campaign, "clock").values()),
         "sealed_keys": sealed_index(campaign)["entries"],
         "sessions_played": m["session"],
@@ -2772,7 +2801,8 @@ def reviewer_brief(campaign: str) -> dict:
         "party": [e for e in ents.values() if e["kind"] in ("pc", "ally")],
         "setting_notes": _get(campaign, "setting", "notes") or "None saved.",
         "clocks": list(_all(campaign, "clock").values()),
-        "cast": list(_all(campaign, "card").values()),
+        "cast": [_card_summary(c) for c in _all(campaign, "card").values()],
+        "cast_note": CAST_NOTE,
         "sealed_keys": sealed_index(campaign)["entries"],
         "player_feedback": _get(campaign, "feedback", "all", []),
         "journal_this_session": [_jline(e) for e in _journal(campaign) if e["session"] == m["session"]],

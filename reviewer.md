@@ -9,6 +9,10 @@ The brief gives you the session record, the engine's log of what was actually ro
 clocks, the cast, the sealed index, and the player's own feedback. If you are in the chat where the
 session was played, use that transcript too: it is the best evidence you have.
 
+The cast comes as a line or two on each person and group, to keep the brief small. A whole card (voice,
+secret, notes, what they remember from play) is one get_card away. Read it before you judge how someone
+was played or change anything on their card.
+
 ## 1. Judge the session
 
 Answer each from evidence, not impression. Write the answers into the sealed entry `review-log`, newest

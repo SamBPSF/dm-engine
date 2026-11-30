@@ -161,7 +161,10 @@ assert g.session_start("fresh")["setting_notes"]["setting"] == "Ravenloft"
 
 # the Author gets the procedure and the campaign state; a session guide is flagged at session start
 b = g.author_brief(C4)
-assert "Author's procedure" in b["procedure"] and b["cast"][0]["secret"] == "She sold the map"
+assert "Author's procedure" in b["procedure"]
+# the brief carries each card in summary; the whole card, secret included, is one get_card away
+assert b["cast"][0] == {"name": "Mother Hesk", "attitude": "hostile", "want": "Her son back from the mine"}
+assert "get_card" in b["cast_note"] and g.get_card(C4, "Mother Hesk")["secret"] == "She sold the map"
 assert "No session guide" in g.session_start(C4)["prepared"]
 g.seal(C4, "next-session", "Open on the bridge.", ["session-1"])
 assert "next-session" in g.session_start(C4)["prepared"]
@@ -810,6 +813,22 @@ assert g.get_card(CJ, "Weigher Pell")["attitude"] == "hostile" and g.get_card(CJ
 start = g.session_start(CJ)
 assert [f["name"] for f in start["factions"]] == ["Salt Guild"] and "Salt Guild" not in [c["name"] for c in start["cast"]]
 assert len(g.get_card(CJ, "Salt Guild")["members"]) == 2
+
+# the Author's and Reviewer's briefs stay small however much is written on a card: a line or two each,
+# with groups and their members marked, and nothing lost from the card itself
+g.save_card(CJ, "Weigher Pell", {"role": "Night weigher at the salt stairs. " + "Counts every sack twice. " * 40,
+                                  "notes": "n" * 3000, "voice": "v" * 500, "secret": "He shorts the scale"})
+for brief in (g.author_brief(CJ), g.reviewer_brief(CJ)):
+    cast = {c["name"]: c for c in brief["cast"]}
+    pell = cast["Weigher Pell"]
+    assert cast["Salt Guild"]["kind"] == "faction" and pell["faction"] == "Salt Guild"
+    assert pell["attitude"] == "hostile" and pell["want"] == "a quiet shift"
+    assert pell["who"].startswith("Night weigher") and pell["who"].endswith("...") and len(pell["who"]) <= 143
+    assert not {"secret", "voice", "notes", "history"} & set(pell)
+    assert cast["Odd Harl"] == {"name": "Odd Harl", "attitude": "neutral", "want": "to be left alone"}
+    assert len(str(brief["cast"])) < 1000 and "get_card" in brief["cast_note"]
+full = g.get_card(CJ, "Weigher Pell")
+assert full["secret"] == "He shorts the scale" and len(full["notes"]) == 3000 and len(full["voice"]) == 500
 
 # surprise tables: no repeats until a table is used up; names come from the campaign's own list
 seen = set()

@@ -63,6 +63,8 @@ other way:
   from something other than your first idea.
 - If the brief shows `journal_open_items` or earlier sessions, the world already has facts. Search the
   journal for anything you mean to reuse and do not contradict it.
+- If the brief shows a `cast`, those people and groups already exist, and the brief carries only a line
+  or two on each. Read the whole card with get_card before you reuse or change anyone.
 
 ## Write these, in this order
 
