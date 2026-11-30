@@ -1052,11 +1052,16 @@ os.environ.pop("GEMINI_KEY")
 os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test/"
 asked = []
 real_painter = g._gemini_image
-g._gemini_image = lambda prompt, aspect: (asked.append((prompt, aspect)) or (b"\x89PNG fake", "image/png", "test-model"))
+g._gemini_image = lambda prompt, aspect, plan=b"": (asked.append((prompt, aspect, plan))
+                                                    or (b"\x89PNG fake", "image/png", "test-model"))
 assert "map_art" in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [2, 5]})["paint"]
 assert "<image" not in g.battle_map(PM)["map"]["svg"]
 done = g.map_art(PM, "a wet stone quay at night")
-prompt, aspect = asked[-1]
+prompt, aspect, plan = asked[-1]
+# the painter is handed the floor plan as a picture: 14 by 9 squares, a coloured block for each feature
+assert plan[:8] == b"\x89PNG\r\n\x1a\n" and plan[12:16] == b"IHDR"
+assert int.from_bytes(plan[16:20], "big") * 9 == int.from_bytes(plan[20:24], "big") * 14
+assert "the red block is Crates" in prompt and "the blue block is Steps" in prompt and "walls" in prompt
 assert done["painted"] and done["model"] == "test-model" and aspect == "3:2"
 assert "wet stone quay" in prompt and "Crates (middle centre)" in prompt and "Steps (bottom right)" in prompt
 assert "70 feet wide" in prompt and "No people" in prompt and "test-key" not in prompt

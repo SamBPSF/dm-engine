@@ -1465,7 +1465,34 @@ def _gemini_key() -> str:
     return ""
 
 
-def _gemini_image(prompt: str, aspect: str) -> tuple[bytes, str, str]:
+PLAN_COLOURS = (("red", (220, 40, 40)), ("blue", (40, 80, 220)), ("green", (40, 160, 60)),
+                ("yellow", (240, 210, 40)), ("orange", (240, 140, 30)), ("purple", (150, 60, 200)),
+                ("cyan", (40, 200, 220)), ("magenta", (230, 60, 170)), ("brown", (130, 80, 40)),
+                ("black", (20, 20, 20)), ("white", (255, 255, 255)), ("pink", (250, 170, 190)))
+
+
+def _plan_png(m: dict) -> bytes:
+    """The map's floor plan as a small picture for the painter: a plain grey floor with one flat coloured
+    block per feature, in the order of PLAN_COLOURS. Written by hand so the engine needs no imaging library."""
+    import struct
+    import zlib
+    w, h = m["width"], m["height"]
+    cells = [[(200, 200, 200)] * w for _ in range(h)]
+    for (_, colour), f in zip(PLAN_COLOURS, m.get("features", [])):
+        for y in range(max(0, f.get("y", 0)), min(h, f.get("y", 0) + f.get("h", 1))):
+            for x in range(max(0, f.get("x", 0)), min(w, f.get("x", 0) + f.get("w", 1))):
+                cells[y][x] = colour
+    s = max(16, min(64, 1024 // max(w, h)))                  # pixels to a square
+    raw = b"".join((b"\x00" + b"".join(bytes(c) * s for c in row)) * s for row in cells)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w * s, h * s, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def _gemini_image(prompt: str, aspect: str, plan: bytes = b"") -> tuple[bytes, str, str]:
     """Ask Gemini for one picture: its bytes, its type and the model that made it. The key travels in a
     header and is never part of an error."""
     import base64
@@ -1480,7 +1507,10 @@ def _gemini_image(prompt: str, aspect: str) -> tuple[bytes, str, str]:
                            "another service, project or environment, or not yet deployed."))
     wanted = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
     models = ([wanted] if wanted else []) + [m for m in GEMINI_MODELS if m != wanted]
-    ask = {"contents": [{"parts": [{"text": prompt}]}]}
+    parts = [{"text": prompt}]
+    if plan:
+        parts.append({"inline_data": {"mime_type": "image/png", "data": base64.b64encode(plan).decode()}})
+    ask = {"contents": [{"parts": parts}]}
     shaped = dict(ask, generationConfig={"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}})
     said = []
     for model in models:
@@ -1521,12 +1551,15 @@ def _gemini_image(prompt: str, aspect: str) -> tuple[bytes, str, str]:
 def _art_prompt(campaign: str, m: dict, scene: str) -> str:
     """What to ask the painter for: the place, its mood, and roughly where its features are."""
     notes = _get(campaign, "setting", "notes") or {}
-    w, h, things = m["width"], m["height"], []
-    for f in m.get("features", [])[:14]:
+    w, h, things, blocks = m["width"], m["height"], [], []
+    for i, f in enumerate(m.get("features", [])[:14]):
         cx, cy = (f.get("x", 0) + f.get("w", 1) / 2) / w, (f.get("y", 0) + f.get("h", 1) / 2) / h
         where = (("top" if cy < 0.34 else "bottom" if cy > 0.66 else "middle") + " "
                  + ("left" if cx < 0.34 else "right" if cx > 0.66 else "centre"))
-        things.append(f"{str(f.get('name') or f.get('kind') or 'feature')[:40]} ({where})")
+        what = str(f.get("name") or f.get("kind") or "feature")[:40]
+        things.append(f"{what} ({where})")
+        if i < len(PLAN_COLOURS):
+            blocks.append(f"the {PLAN_COLOURS[i][0]} block is {what}")
     mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
     return ("A top-down battle map for a tabletop roleplaying game, seen from directly overhead, hand-painted, "
             "with soft light and clear shapes. "
@@ -1534,8 +1567,14 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
             + (f"World and mood: {mood}. " if mood else "")
             + f"The floor is {w * 5} feet wide and {h * 5} feet deep, in the proportions {w} by {h}. "
             + ("It holds, placed as given: " + "; ".join(things) + ". " if things else "")
-            + "The floor plan fills the whole picture from edge to edge. No people, no creatures, no tokens, no "
-              "grid lines, no writing, no labels, no border and no compass.")
+            + ("The attached picture is the floor plan seen from above, with one flat coloured block for each "
+               "thing on a plain grey floor: " + "; ".join(blocks) + ". Paint the finished map over this plan in "
+               "the same proportions. Put each thing exactly where its block is, at the block's size and shape, "
+               "and paint plain floor everywhere that is grey. Do not show the coloured blocks themselves. "
+               if blocks else "")
+            + "The picture shows only the floor, from edge to edge: the walls of the place lie just outside it "
+              "and are not drawn. No people, no creatures, no tokens, no grid lines, no writing, no labels, no "
+              "border and no compass.")
 
 
 def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
@@ -1558,7 +1597,8 @@ def map_art(campaign: str, scene: str = "", remove: bool = False) -> dict:
               "4:5": 0.8, "3:4": 0.75, "2:3": 2 / 3, "9:16": 9 / 16}
     aspect = min(shapes, key=lambda k: abs(shapes[k] - m["width"] / m["height"]))
     began = time.time()
-    data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect)
+    data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect,
+                                      _plan_png(m) if m.get("features") else b"")
     name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
     with open(os.path.join(ART_DIR, name), "wb") as f:
         f.write(data)
