@@ -234,6 +234,15 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
 
 
 @mcp.tool()
+def token_art(campaign: str, name: str, look: str = "", remove: bool = False) -> dict:
+    """Have a combatant's token painted: Gemini paints a small portrait from `look`, one line on what they
+    look like to the player's character. It is painted once and kept, and everything of the same kind (the
+    same name but for a final letter or number) shares it. Takes about ten seconds. remove=True goes back
+    to the plain token."""
+    return _run(engine.token_art, campaign, name, look, remove)
+
+
+@mcp.tool()
 def move_token(campaign: str, name: str, x: int, y: int) -> dict:
     """Move a combatant to a square. Call it for every move, the player's and the creatures'."""
     return _run(engine.move_token, campaign, name, x, y)

@@ -1120,4 +1120,28 @@ assert not long_one.startswith("The") and long_one.replace("- ", "") == "Executi
 assert labels("Mara Ellery", "Brannoch") == ["Mara", "Bran- noch"]                           # people, as before
 assert labels("The Bone Warden", "The Bone Archer") == ["Warden", "Archer"]
 
+# painted tokens: one small portrait per kind of combatant, shared by its fellows and drawn in the token
+TA = "token-art"
+for nm, kd in (("Mara Ellery", "pc"), ("Crypt Ghoul A", "creature"), ("Crypt Ghoul B", "creature")):
+    g.upsert_entity(TA, nm, kd, {"max_hp": 20, "ac": 12})
+g.set_battle_map(TA, 8, 6, [], {"Mara Ellery": [1, 1], "Crypt Ghoul A": [4, 2], "Crypt Ghoul B": [5, 2]})
+os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
+asked, real_painter = [], g._gemini_image
+big = g._plan_png({"width": 10, "height": 6, "features": [{"x": 0, "y": 0, "w": 3, "h": 2}]})   # a real picture
+g._gemini_image = lambda prompt, aspect, plan=b"", model="": (asked.append((prompt, aspect, model)) or (big, "image/png", "m"))
+done = g.token_art(TA, "Crypt Ghoul A", "a gaunt grey ghoul with long teeth")
+assert done["painted"] and done["tokens"] == ["Crypt Ghoul A", "Crypt Ghoul B"] and asked[-1][1:] == ("1:1", "fast")
+assert "gaunt grey ghoul" in asked[-1][0] and "head and shoulders" in asked[-1][0]
+a, b = (g.get_entity(TA, n)["token_art"]["file"] for n in ("Crypt Ghoul A", "Crypt Ghoul B"))
+assert a == b and a.endswith(".jpg") and len(open(os.path.join(g.ART_DIR, a), "rb").read()) < len(big) * 4
+svg = g.battle_map(TA)["map"]["svg"]
+xml.dom.minidom.parseString(svg)
+assert svg.count(f'<image href="https://engine.test/art/{a}"') == 2 and svg.count("<clipPath") == 2
+assert ">Ghoul A</text>" in svg and ">Mara</text>" in svg and "token_art" not in g.get_entity(TA, "Mara Ellery")
+assert g.token_art(TA, "Crypt Ghoul B", remove=True)["tokens"] == ["Crypt Ghoul A", "Crypt Ghoul B"]
+assert "<image" not in g.battle_map(TA)["map"]["svg"]
+assert g._thumbnail(b"not a picture") == (b"not a picture", "png")
+g._gemini_image = real_painter
+os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
+
 print("all engine checks passed")

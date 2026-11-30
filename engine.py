@@ -1393,12 +1393,27 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     for y in range(h):
         o.append(f'<text x="{left - 8}" y="{top + y * c + c / 2}" font-size="12" fill="#888780" text-anchor="end" '
                  f'dominant-baseline="central">{y + 1}</text>')
-    for t in tokens:
+    for k, t in enumerate(tokens):
         fill, stroke, ink = _TOKEN_STYLE.get(t["kind"], _ENEMY_STYLE)
         span = 2 if t.get("size") in ("large", "huge") else 1
         cx, cy = left + t["x"] * c + span * c / 2, top + t["y"] * c + span * c / 2
         extra = ' stroke-dasharray="3 2"' if t["status"] in ("down and dying",) else ""
         side = span * c - 4
+        if t.get("art"):  # a painted portrait fills the token: a border in its side's colour, its name on a band
+            x0, y0, rx = cx - side / 2, cy - side / 2, side / 4
+            words = " ".join(t.get("label") or [t["code"]]).replace("- ", "")
+            size = max(7.0, min(11.0, (side + 10) / (0.56 * max(3, len(words)))))
+            wide, tall = min(side + 12, len(words) * size * 0.56 + 8), size + 4
+            o.append(f'<clipPath id="tk{k}"><rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}"/>'
+                     f'</clipPath><image href="{_xml(t["art"])}" x="{x0}" y="{y0}" width="{side}" height="{side}" '
+                     f'preserveAspectRatio="xMidYMid slice" clip-path="url(#tk{k})"/>')
+            o.append(f'<rect class="token" x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}" fill="none" '
+                     f'stroke="{fill}" stroke-width="{3 if t["kind"] == "pc" else 2}"{extra}/>')
+            o.append(f'<rect x="{cx - wide / 2:.1f}" y="{y0 + side - tall + 3:.1f}" width="{wide:.1f}" '
+                     f'height="{tall:.1f}" rx="3" fill="#1F1E1D" fill-opacity="0.85"/>')
+            o.append(f'<text x="{cx}" y="{y0 + side - tall / 2 + 3:.1f}" font-size="{size:.1f}" font-weight="500" '
+                     f'fill="#FAF9F5" text-anchor="middle" dominant-baseline="central">{_xml(words)}</text>')
+            continue
         o.append(f'<rect class="token" x="{cx - side / 2}" y="{cy - side / 2}" width="{side}" height="{side}" '
                  f'rx="{side / 4:.1f}" fill="{fill}" stroke="{stroke}" '
                  f'stroke-width="{2.5 if t["kind"] == "pc" else 1}"{extra}/>')
@@ -1437,7 +1452,9 @@ def battle_map(campaign: str) -> dict:
             continue
         tokens.append({"name": e["name"], "kind": e["kind"], "x": xy[0], "y": xy[1], "square": _label(*xy),
                        "status": _status(e), "size": e.get("size", "medium"),
-                       **({"map_label": e["map_label"]} if e.get("map_label") else {})})
+                       **({"map_label": e["map_label"]} if e.get("map_label") else {}),
+                       **({"art": f"{_public_base()}/art/{e['token_art']['file']}"}
+                          if e.get("token_art") and _public_base() else {})})
     _codes(tokens)
     _map_labels(tokens)
     pc_id = next((id for id in m["positions"] if (_get(campaign, "entity", id) or {}).get("kind") == "pc"), None)
@@ -1655,6 +1672,65 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
     if not _public_base():
         out["warning"] = "The engine does not know its own address (PUBLIC_URL), so the card cannot fetch the painting."
     return out
+
+
+def _thumbnail(data: bytes, side: int = 192) -> tuple[bytes, str]:
+    """A picture cut square about its middle and shrunk for a token: a few kilobytes, not most of a megabyte.
+    If it cannot be read as a picture it is kept as it came."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        w, h = im.size
+        s = min(w, h)
+        im = im.crop(((w - s) // 2, (h - s) // 2, (w - s) // 2 + s, (h - s) // 2 + s)).resize((side, side))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=82)
+        return out.getvalue(), "jpg"
+    except Exception:
+        return data, "png"
+
+
+def _same_kind(name: str) -> str:
+    """What a combatant is, without the letter or number that tells it from its fellows."""
+    return re.sub(r"\s+([A-Za-z]|\d+)$", "", name.strip()).lower()
+
+
+def token_art(campaign: str, name: str, look: str = "", remove: bool = False) -> dict:
+    """Have Gemini paint a portrait for a combatant's token, once. Everything of the same kind (the same name
+    but for a final letter or number) shares it. `look` is one line on what they look like."""
+    e = _entity(campaign, name)
+    same = [x for x in _all(campaign, "entity").values() if _same_kind(x["name"]) == _same_kind(e["name"])]
+    if remove:
+        for x in same:
+            x.pop("token_art", None)
+            _put(campaign, "entity", x["id"], x)
+        return {"painted": False, "tokens": [x["name"] for x in same]}
+    os.makedirs(ART_DIR, exist_ok=True)
+    limit, day = int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25), time.time() - 86400
+    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+    if made >= limit:
+        raise GameError(f"The engine has painted {made} pictures in the last day, which is its limit "
+                        f"(GEMINI_DAILY_IMAGES). The token keeps its plain look.")
+    notes = _get(campaign, "setting", "notes") or {}
+    mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
+    prompt = ("A portrait for a game token in a tabletop roleplaying game: the head and shoulders of "
+              f"{look.strip()[:300] or _same_kind(e['name'])}, facing the viewer and filling the frame, hand-painted "
+              "with soft light and strong, simple shapes that read well when very small, on a plain dark "
+              "background. " + (f"World and mood: {mood}. " if mood else "")
+              + "One figure only. No writing, no letters, no border, no frame and no ring.")
+    began = time.time()
+    data, _, model = _gemini_image(prompt, "1:1", b"", "fast")
+    small, ext = _thumbnail(data)
+    fname = secrets.token_hex(16) + "." + ext
+    with open(os.path.join(ART_DIR, fname), "wb") as f:
+        f.write(small)
+    for x in same:
+        x["token_art"] = {"file": fname, "look": look.strip()[:300], "made": int(time.time())}
+        _put(campaign, "entity", x["id"], x)
+    return {"painted": True, "model": model, "seconds": round(time.time() - began, 1),
+            "kilobytes": max(1, len(small) // 1024), "tokens": [x["name"] for x in same],
+            "painted_in_the_last_day": made + 1, "next": "Call map_view to show the player the map."}
 
 
 def map_view(campaign: str) -> dict:
@@ -2728,7 +2804,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
-        rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view)}
+        rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
