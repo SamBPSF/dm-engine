@@ -2431,7 +2431,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
-        rules_lookup, monsters, monster_import)}
+        rules_lookup, monsters, monster_import, author_brief, reviewer_brief)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
@@ -2486,14 +2486,81 @@ def set_setting_notes(campaign: str, setting: str, tone: str, table_rules: list[
     return n
 
 
-def author_brief(campaign: str) -> dict:
-    """Everything the Author needs: the procedure and the full current state of the campaign."""
+# Claude's apps keep a tool result in the conversation only up to 50,000 characters. A longer one is saved to
+# a file instead, and whoever asked works from the first screenful or has to dig the rest out. So a brief
+# longer than this many characters is sent in numbered parts, each comfortably inside that limit.
+BRIEF_PART_CHARS = 36000
+
+
+def _sent_size(value: Any) -> int:
+    """The length of a result as a chat receives it: the server sends indented JSON."""
+    return len(json.dumps(value, indent=2, ensure_ascii=False, default=str))
+
+
+def _in_parts(whole: dict, part: Any, tool: str) -> dict:
+    """A brief as it is sent: whole if it is short enough, otherwise the numbered part asked for.
+
+    Sections keep their order and fill a part until the next would not fit. A list too long for one part (a
+    large cast, a long log) runs on into the next. Nothing is shortened or left out, and the secrecy rule is
+    said again at the end of every part."""
+    try:
+        part = int(part)
+    except (TypeError, ValueError):
+        raise GameError("part is a number: 1 for the first part of the brief.")
+    again = {k: whole[k] for k in ("secrecy",) if k in whole}
+    if _sent_size(whole) <= BRIEF_PART_CHARS:
+        parts = [whole]
+    else:
+        room = BRIEF_PART_CHARS - 1500 - _sent_size(again)     # 1,500 for the lines that number the parts
+
+        def fits(p: dict) -> bool:
+            return _sent_size(p) <= room
+
+        parts = [{}]
+        for key, value in whole.items():
+            if key in again:
+                continue
+            if fits({**parts[-1], key: value}):
+                parts[-1][key] = value
+            elif fits({key: value}) or not isinstance(value, list):
+                parts.append({key: value})
+            else:                                               # a list too long for any one part
+                for item in value:
+                    if parts[-1] and not fits({**parts[-1], key: parts[-1].get(key, []) + [item]}):
+                        parts.append({})
+                    parts[-1].setdefault(key, []).append(item)
+        parts = [p for p in parts if p]
+    n = len(parts)
+    if not 1 <= part <= n:
+        raise GameError(f"This brief has {n} part{'' if n == 1 else 's'}. There is no part {part}.")
+    if n == 1:
+        return whole
+    contents, seen = [], set()
+    for i, p in enumerate(parts, 1):
+        contents.append(f"Part {i}: " + ", ".join(k + (" (continued)" if k in seen else "") for k in p))
+        seen.update(p)
+    return {
+        "parts": (f"This is part {part} of {n}. The brief is too long to arrive in one piece, so it comes in "
+                  f"{n} parts. Read every part before you write or change anything."),
+        "contents": contents,
+        **parts[part - 1],
+        **again,
+        "next": (f"Now call {tool} again with part={part + 1}. If your {tool} takes no part number, call "
+                 f'open_sealed with the key: call: {tool} {{"part": {part + 1}}}' if part < n
+                 else "That was the last part. You have the whole brief now."),
+    }
+
+
+def author_brief(campaign: str, part: int = 1) -> dict:
+    """Everything the Author needs: the procedure and the full current state of the campaign. A long brief
+    comes in numbered parts; ask for the others by number."""
     _safe_snapshot("before-author")
     _library_backfill(campaign)
     m = _meta(campaign)
     ents = _all(campaign, "entity")
-    return {
+    return _in_parts({
         "procedure": AUTHOR,
+        "if_a_tool_is_missing": MISSING_TOOL,
         "setting_notes": _get(campaign, "setting", "notes") or "None saved yet.",
         "established_in_this_setting": _established(campaign),
         "lore_shelf": _shelf_summary(campaign) or "No books on this setting's shelf.",
@@ -2512,8 +2579,7 @@ def author_brief(campaign: str) -> dict:
         "open_threads": m["open_threads"],
         "recent_events": recent_log(campaign, 60)["log"],
         "secrecy": "Nothing you read or write here may appear in your visible replies.",
-        "if_a_tool_is_missing": MISSING_TOOL,
-    }
+    }, part, "author_brief")
 
 
 def _campaign_names(include_hidden: bool = False) -> list[str]:
@@ -2780,8 +2846,9 @@ def add_feedback(campaign: str, text: str) -> dict:
     return {"saved": True, "feedback_on_file": len(f[-30:])}
 
 
-def reviewer_brief(campaign: str) -> dict:
-    """Everything the Reviewer needs to judge the last session and prepare the next."""
+def reviewer_brief(campaign: str, part: int = 1) -> dict:
+    """Everything the Reviewer needs to judge the last session and prepare the next. A long brief comes in
+    numbered parts; ask for the others by number."""
     _safe_snapshot("before-review")
     m = _meta(campaign)
     since = m.get("session_started", 0)
@@ -2790,8 +2857,9 @@ def reviewer_brief(campaign: str) -> dict:
                            (campaign, since)).fetchall()
     records = sorted(_all(campaign, "record").values(), key=lambda r: -r["session"])[:3]
     ents = _all(campaign, "entity")
-    return {
+    return _in_parts({
         "procedure": REVIEWER,
+        "if_a_tool_is_missing": MISSING_TOOL,
         "session": m["session"],
         "already_reviewed": m.get("last_reviewed", 0) >= m["session"],
         "session_records": records,
@@ -2810,8 +2878,7 @@ def reviewer_brief(campaign: str) -> dict:
         "travel_map": _travel(campaign) if _travel(campaign)["places"] else "None yet.",
         "world_hours": round(m["world_hours"], 1),
         "secrecy": "Nothing you read or write here may appear in your visible replies.",
-        "if_a_tool_is_missing": MISSING_TOOL,
-    }
+    }, part, "reviewer_brief")
 
 
 def finish_review(campaign: str) -> dict:

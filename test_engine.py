@@ -830,6 +830,53 @@ for brief in (g.author_brief(CJ), g.reviewer_brief(CJ)):
 full = g.get_card(CJ, "Weigher Pell")
 assert full["secret"] == "He shorts the scale" and len(full["notes"]) == 3000 and len(full["voice"]) == 500
 
+# a brief too long for a chat to take whole comes in numbered parts instead: every part inside the limit,
+# nothing lost, nothing said twice but the secrecy rule, and a list too long for one part runs on into the next
+CP = "parts"
+g.set_setting_notes(CP, "Testland", "test")
+g.upsert_entity(CP, "Vilik", "pc", {"max_hp": 60, "ac": 15})
+for i in range(150):
+    g.save_card(CP, f"Townsman {i:03d}", {"role": "Keeps the toll gate on the east road and knows every cart. " * 3,
+                                           "want": "to be paid what the guild owes for three winters of night watches"})
+for brief, tool in ((g.author_brief, "author_brief"), (g.reviewer_brief, "reviewer_brief")):
+    g.BRIEF_PART_CHARS, limit = 10 ** 9, g.BRIEF_PART_CHARS
+    whole = brief(CP)                                                       # the brief as it would be unsplit
+    g.BRIEF_PART_CHARS = limit
+    assert "parts" not in whole and g._sent_size(whole) > limit
+    parts = [brief(CP)]
+    parts += [brief(CP, i) for i in range(2, len(parts[0]["contents"]) + 1)]
+    assert len(parts) >= 2 and "procedure" in parts[0] and "if_a_tool_is_missing" in parts[0]
+    back = {}
+    for i, p in enumerate(parts, 1):
+        assert g._sent_size(p) <= limit
+        assert list(p)[:2] == ["parts", "contents"] and list(p)[-2:] == ["secrecy", "next"]
+        assert p["parts"].startswith(f"This is part {i} of {len(parts)}.") and len(p["contents"]) == len(parts)
+        if i < len(parts):
+            assert f"part={i + 1}" in p["next"] and f'call: {tool} {{"part": {i + 1}}}' in p["next"]
+        else:
+            assert "last part" in p["next"]
+        for k in list(p)[2:-1]:
+            assert k not in back or k == "secrecy" or isinstance(p[k], list)   # only a list runs on
+            back[k] = back[k] + p[k] if k in back and k != "secrecy" else p[k]
+    assert back == whole
+    assert sum("cast" in p for p in parts) >= 2 and any("cast (continued)" in line for line in parts[0]["contents"])
+    for bad in (0, len(parts) + 1, "two"):
+        try:
+            brief(CP, bad)
+            raise AssertionError("a part that does not exist was handed over")
+        except g.GameError:
+            pass
+# a chat whose tool list has no part number yet reaches the later parts through open_sealed
+assert g.open_sealed(CP, 'call: author_brief {"part": 2}') == g.author_brief(CP, 2)
+assert g.open_sealed(CP, 'call: reviewer_brief {"part": 2}')["parts"].startswith("This is part 2 of")
+# a brief short enough to arrive whole is not numbered, and has no second part
+assert not {"parts", "contents", "next"} & set(g.author_brief(C4)) and list(g.author_brief(C4))[-1] == "secrecy"
+try:
+    g.author_brief(C4, 2)
+    raise AssertionError("a short brief has no second part")
+except g.GameError:
+    pass
+
 # surprise tables: no repeats until a table is used up; names come from the campaign's own list
 seen = set()
 for _ in range(10):

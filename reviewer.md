@@ -9,6 +9,10 @@ The brief gives you the session record, the engine's log of what was actually ro
 clocks, the cast, the sealed index, and the player's own feedback. If you are in the chat where the
 session was played, use that transcript too: it is the best evidence you have.
 
+A long brief comes in numbered parts, each small enough to arrive whole. If this one says it is part 1 of
+several, call reviewer_brief again for each of the others, as its last line tells you, and read them all
+before you judge or change anything.
+
 The cast comes as a line or two on each person and group, to keep the brief small. A whole card (voice,
 secret, notes, what they remember from play) is one get_card away. Read it before you judge how someone
 was played or change anything on their card.

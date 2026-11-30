@@ -124,10 +124,11 @@ def add_feedback(campaign: str, text: str) -> dict:
 
 
 @mcp.tool()
-def reviewer_brief(campaign: str) -> dict:
+def reviewer_brief(campaign: str, part: int = 1) -> dict:
     """REVIEWER ONLY. Start here when asked to run the Reviewer or review a session. Returns the
-    procedure and everything about the last session. Never repeat any of it in a visible reply."""
-    return _run(engine.reviewer_brief, campaign)
+    procedure and everything about the last session. A long brief comes in numbered parts and says so:
+    call again with part=2 and so on, and read them all first. Never repeat any of it in a visible reply."""
+    return _run(engine.reviewer_brief, campaign, part)
 
 
 @mcp.tool()
@@ -552,10 +553,11 @@ def open_sealed(campaign: str, key: str) -> dict:
 
 
 @mcp.tool()
-def author_brief(campaign: str) -> dict:
+def author_brief(campaign: str, part: int = 1) -> dict:
     """AUTHOR ONLY. Start here when asked to run the Author or prepare a campaign. Returns the writing
-    procedure and the campaign's full state. Never repeat any of it in a visible reply."""
-    return _run(engine.author_brief, campaign)
+    procedure and the campaign's full state. A long brief comes in numbered parts and says so: call again
+    with part=2 and so on, and read them all first. Never repeat any of it in a visible reply."""
+    return _run(engine.author_brief, campaign, part)
 
 
 @mcp.tool()
