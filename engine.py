@@ -1617,8 +1617,8 @@ PLAN_COLOURS = (("red", (220, 40, 40)), ("blue", (40, 80, 220)), ("green", (40, 
 
 
 def _plan_png(m: dict) -> bytes:
-    """The map's floor plan as a small picture for the painter: a plain grey floor with one flat coloured
-    block per feature, in the order of PLAN_COLOURS. Written by hand so the engine needs no imaging library."""
+    """The older floor plan (style='labels'): a plain grey floor with one flat coloured block per feature, in
+    the order of PLAN_COLOURS. Written by hand so the engine needs no imaging library."""
     import struct
     import zlib
     w, h = m["width"], m["height"]
@@ -1937,8 +1937,9 @@ def _painted_today() -> tuple[int, int]:
 
 def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "", style: str = "") -> dict:
     """Have Gemini paint the place under the battle map's grid, once for the map that is set. `scene` is one
-    line on what the place looks like. remove=True takes the painting away again. style='natural' hands the
-    painter a floor plan in natural colours, to be seen straight down, instead of one in label colours."""
+    line on what the place looks like. remove=True takes the painting away again. The painter is handed a
+    floor plan in natural colours, to be seen straight down; style='labels' hands it the older plan, a
+    bright colour block to each feature, which it tends to leave as tints."""
     m = _get(campaign, "map", "map")
     if not m:
         raise GameError("No battle map is set. Call set_battle_map first.")
@@ -1954,7 +1955,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
               "4:5": 0.8, "3:4": 0.75, "2:3": 2 / 3, "9:16": 9 / 16}
     aspect = min(shapes, key=lambda k: abs(shapes[k] - m["width"] / m["height"]))
     began = time.time()
-    natural = str(style).strip().lower() == "natural" and bool(m.get("features"))
+    natural = str(style).strip().lower() != "labels" and bool(m.get("features"))
     if natural:
         data, kind, model = _gemini_image(_natural_art_prompt(campaign, m, scene), aspect, _natural_plan_png(m), model)
     else:

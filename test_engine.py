@@ -1057,9 +1057,9 @@ g._gemini_image = lambda prompt, aspect, plan=b"", model="": (asked.append((prom
                                                               or (b"\x89PNG fake", "image/png", model or "test-model"))
 assert "map_art" in g.set_battle_map(PM, 14, 9, room, {"Mara Ellery": [2, 5]})["paint"]
 assert "<image" not in g.battle_map(PM)["map"]["svg"]
-done = g.map_art(PM, "a wet stone quay at night")
+done = g.map_art(PM, "a wet stone quay at night", style="labels")
 prompt, aspect, plan, _ = asked[-1]
-# the painter is handed the floor plan as a picture: 14 by 9 squares, a coloured block for each feature
+# the older plan, still to be asked for: 14 by 9 squares, a coloured block for each feature
 assert plan[:8] == b"\x89PNG\r\n\x1a\n" and plan[12:16] == b"IHDR"
 assert int.from_bytes(plan[16:20], "big") * 9 == int.from_bytes(plan[20:24], "big") * 14
 assert "the red block is Crates" in prompt and "the blue block is Steps" in prompt and "walls" in prompt
@@ -1413,7 +1413,8 @@ prompt, aspect, sent = asked[-1]
 assert painted["painted"] and aspect == "3:2" and sent == g._natural_plan_png(g._get(NP, "map", "map"))
 assert "straight down from above" in prompt and "Long table: a 2-by-1 block near the top, in the middle (columns 6 to 7, row 2)" in prompt
 assert "red block" not in prompt and "a long hall at dusk" in prompt and g._get(NP, "map", "map")["art"]["style"] == "natural"
-g.map_art(NP, "a long hall at dusk")                                                      # the label plan stays the default
+assert g.map_art(NP, "a long hall at dusk")["painted"] and asked[-1][2] == sent              # the natural plan is the default
+g.map_art(NP, "a long hall at dusk", style="labels")                                      # the older one is asked for by name
 assert "the red block is Long table" in asked[-1][0] and "style" not in g._get(NP, "map", "map")["art"]
 # over a painting the features are one group, which the card hides until the player asks
 svg = g.battle_map(NP)["map"]["svg"]
