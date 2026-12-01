@@ -9,14 +9,20 @@
   body { font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
          color: var(--color-text-primary, #141413); }
   #wrap { padding: 10px 8px; min-height: 60px; }
-  #title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  #head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+  #title { font-size: 14px; font-weight: 600; margin: 0; }
+  #labels { font: inherit; font-size: 12px; line-height: 1; padding: 5px 10px; border-radius: 999px;
+            cursor: pointer; background: transparent; color: var(--color-text-secondary, #73726c);
+            border: 0.5px solid var(--color-border-primary, rgba(127, 127, 127, 0.45)); }
+  #labels[aria-pressed="true"] { color: var(--color-text-primary, #141413); }
+  #map.quiet .feats { display: none; }
   #map svg { display: block; width: 100%; height: auto; }
   #note { font-size: 12px; margin: 6px 0 0; color: var(--color-text-secondary, #73726c); white-space: pre-line; }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <p id="title"></p>
+  <div id="head"><p id="title"></p><button id="labels" type="button" aria-pressed="false" hidden>Show labels</button></div>
   <div id="map"></div>
   <p id="note">Waiting for the engine.</p>
 </div>
@@ -27,7 +33,17 @@
 // from outside but the engine's own paintings.
 (function () {
   "use strict";
-  var host = window.parent, nextId = 1, waiting = {}, lastW = 0, lastH = 0, queued = false;
+  var host = window.parent, nextId = 1, waiting = {}, lastW = 0, lastH = 0, queued = false, labelsOn = false;
+
+  // Over a painted map the features' outlines and names are hidden, so the painting shows clean: the
+  // button shows them, to check where each thing is by the rules.
+  function setLabels(on) {
+    var button = document.getElementById("labels");
+    labelsOn = on;
+    document.getElementById("map").classList.toggle("quiet", !on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.textContent = on ? "Hide labels" : "Show labels";
+  }
 
   function post(message) { message.jsonrpc = "2.0"; host.postMessage(message, "*"); }
   function notify(method, params) { post({ method: method, params: params || {} }); }
@@ -88,10 +104,17 @@
     } else {
       document.getElementById("title").textContent = data.title || "Battle map";
       document.getElementById("map").innerHTML = data.svg;
+      document.getElementById("labels").hidden = !document.querySelector("#map g.feats");
+      setLabels(labelsOn);
       note.textContent = data.note || "";
     }
     reportSize();
   }
+
+  document.getElementById("labels").addEventListener("click", function () {
+    setLabels(!labelsOn);
+    reportSize();
+  });
 
   window.addEventListener("message", function (event) {
     if (event.source !== host) return;

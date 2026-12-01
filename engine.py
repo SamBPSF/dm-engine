@@ -1352,6 +1352,7 @@ def _map_labels(tokens: list[dict]) -> None:
     for t in tokens:
         if t.get("map_label"):
             t["label"] = str(t["map_label"]).split("\n")[:2]
+            t["line"] = " ".join(t["label"])
             continue
         ws, article = words[id(t)]
         others = [words[id(o)][0] for o in tokens if o is not t and words[id(o)][0][0].lower() == ws[0].lower()]
@@ -1368,9 +1369,10 @@ def _map_labels(tokens: list[dict]) -> None:
         main = ws[0] if not tag else ws[-2]
         if article and not tag:  # a thing described, not a person: "The Bone Warden" -> Bone / Warden
             if len(ws) == 2 and max(len(w) for w in ws) <= 8:
-                t["label"] = list(ws)
+                t["label"], t["line"] = list(ws), " ".join(ws)
                 continue
             main = ws[-1]
+        t["line"] = main + (" " + tag if tag else "")   # on one line, as the band under a portrait shows it
         if "-" in main and not tag and len(main) > 7:  # Gros-Louis -> Gros- / Louis
             a, b = main.split("-", 1)
             t["label"] = [a + "-", b]
@@ -1426,6 +1428,8 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
     if art:
         o.append(f'<image href="{_xml(art)}" x="{left}" y="{top}" width="{w * c}" height="{h * c}" '
                  f'preserveAspectRatio="xMidYMid slice"/>')
+    if art and feats:
+        o.append('<g class="feats">')                    # the card hides these unless the player asks for them
     for f in feats:
         fill, stroke, ink, _ = _FEATURE_STYLE.get(f.get("kind", "other"), _FEATURE_STYLE["other"])
         fw, fh = f.get("w", 1) * c, f.get("h", 1) * c
@@ -1456,6 +1460,8 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
             ty = fy + fh / 2 + (i - (len(label) - 1) / 2) * 12
             o.append(f'<text x="{fx + fw / 2}" y="{ty}" font-size="11" fill="{ink}" text-anchor="middle" '
                      f'dominant-baseline="central">{_xml(text)}</text>')
+    if art and feats:
+        o.append("</g>")
     for x in range(w + 1):
         o.append(f'<line x1="{left + x * c}" y1="{top}" x2="{left + x * c}" y2="{top + h * c}" stroke="#888780" stroke-width="0.5"/>')
     for y in range(h + 1):
@@ -1476,7 +1482,7 @@ def _svg_grid(w: int, h: int, feats: list[dict], tokens: list[dict], legend: lis
         larger = 2 * max(0, span - 2)                      # a little more type on a token three or four squares wide
         if t.get("art"):  # a painted portrait fills the token: a border in its side's colour, its name on a band
             x0, y0, rx = cx - side / 2, cy - side / 2, side / 4
-            words = " ".join(t.get("label") or [t["code"]]).replace("- ", "")
+            words = t.get("line") or " ".join(t.get("label") or [t["code"]])
             size = max(7.0, min(11.0 + larger, (side + 10) / (0.56 * max(3, len(words)))))
             wide, tall = min(side + 12, len(words) * size * 0.56 + 8), size + 4
             o.append(f'<clipPath id="tk{k}"><rect x="{x0}" y="{y0}" width="{side}" height="{side}" rx="{rx:.1f}"/>'
@@ -1631,6 +1637,178 @@ def _plan_png(m: dict) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+# The floor plan in natural colours. Each thing is drawn in a plain version of its own colour, found from the
+# words of its name, so that whatever of the plan shows through in the painting looks like the thing and not
+# like a label. Which block is which is told to the painter in words, by where it stands.
+_PLAN_FLOOR = (182, 177, 168)
+_MATERIALS = (  # (colour, words for the material itself, words for things usually made of it)
+    ((112, 78, 48), "wood wooden oak pine timber plank planks walnut mahogany ebony",
+     "chair chairs seat seats stool stools bench benches pew pews table tables desk desks rostrum podium lectern "
+     "pulpit bar counter crate crates barrel barrels cask casks cart carts wagon wagons carriage bed beds bunk "
+     "bunks shelf shelves bookcase bookcases bookshelf cabinet cupboard wardrobe chest chests coffin coffins door "
+     "doors gate gates panel panels panelling paneling wainscot stage platform bridge boat raft dock pier jetty "
+     "stall stalls scaffold scaffolding fence palisade log logs ladder throne piano harpsichord organ loom rack "
+     "racks stocks gallows screen easel trellis box boxes pallet hatch"),
+    ((126, 122, 115), "stone marble granite slate brick bricks cobble cobbled flagstone flagstones",
+     "pillar pillars column columns statue statues sarcophagus tomb tombs altar rubble boulder boulders rock rocks "
+     "stair stairs staircase steps step well plinth pedestal dais fireplace hearth monument obelisk gravestone "
+     "gravestones headstone headstones slab slabs ruin ruins arch cairn wall walls rampart parapet battlement "
+     "buttress mausoleum sundial font"),
+    ((146, 118, 62), "iron brass bronze steel gold golden silver copper metal tin",
+     "candle candles candlestick candlesticks candelabra candelabrum candlestand chandelier chandeliers brazier "
+     "braziers lamp lamps lantern lanterns lamppost cage cages anvil bell bells cannon cannons machine machinery "
+     "clock gears pipe pipes grate grating grille cauldron kettle stove armour armor cleat chain chains hook hooks "
+     "winch lever levers portcullis railing railings bars mechanism automaton orrery telescope"),
+    ((58, 92, 108), "water watery",
+     "pool pools river stream pond lake fountain fountains moat canal puddle puddles bath baths cistern sewer "
+     "flood spring waterfall sea surf brook ford"),
+    ((28, 24, 22), "",
+     "pit pits hole holes chasm shaft abyss trapdoor gap crevasse crevice drop sinkhole oubliette void"),
+    ((170, 78, 34), "burning",
+     "fire fires flame flames lava magma forge bonfire campfire embers coals pyre inferno kiln"),
+    ((118, 42, 42), "velvet silk woollen",
+     "rug rugs carpet carpets curtain curtains tapestry tapestries banner banners tent tents drape drapes cushion "
+     "cushions mattress bedroll awning sail canopy"),
+    ((62, 88, 50), "",
+     "tree trees bush bushes hedge hedges shrub shrubs vine vines garden grass undergrowth bramble brambles briar "
+     "briars thorn thorns roots reeds foliage thicket ivy moss flowers orchard crops fern ferns copse mushroom "
+     "mushrooms fungus"),
+    ((104, 82, 56), "muddy earthen",
+     "mud dirt earth mound mounds sand grave graves soil dung hay straw haystack compost burrow trench ditch heap"),
+    ((208, 220, 226), "icy frozen", "ice snow snowdrift frost glacier icicles"),
+    ((206, 196, 170), "", "bone bones skull skulls ossuary skeleton skeletons remains carcass"),
+    ((148, 176, 186), "glass crystal", "window windows mirror mirrors crystals vial vials bottles"),
+    ((196, 182, 146), "", "book books scroll scrolls paper papers parchment documents ledger ledgers letters"),
+    ((210, 210, 205), "", "web webs cobweb cobwebs"),
+)
+_KIND_MATERIAL = {"wall": (84, 81, 77), "cover": (112, 78, 48), "hazard": (40, 30, 26), "exit": (92, 64, 40),
+                  "other": (150, 140, 120)}
+
+
+def _material(f: dict) -> tuple[int, int, int]:
+    """The colour a feature is drawn in on the natural floor plan: a material its name mentions ("Stone
+    coffin"), else what the last thing its name names is usually made of ("Lot tables"), else one for its
+    kind."""
+    words = re.findall(r"[a-z]+", str(f.get("name", "")).lower())
+    for colour, made, _ in _MATERIALS:
+        if any(w in made.split() for w in words):
+            return colour
+    for w in reversed(words):                              # the thing itself is usually named last
+        for colour, _, things in _MATERIALS:
+            if w in things.split():
+                return colour
+    return _KIND_MATERIAL.get(f.get("kind", "other"), _KIND_MATERIAL["other"])
+
+
+def _png(width: int, height: int, rows: list[bytes]) -> bytes:
+    """A PNG from rows of RGB bytes, written by hand so the engine needs no imaging library."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(b"\x00" + r for r in rows), 9)) + chunk(b"IEND", b""))
+
+
+def _natural_plan_png(m: dict) -> bytes:
+    """The map's floor plan in natural colours: a pale floor, and each feature a block of its material's
+    colour with a darker edge, set in a little from its squares so that two things side by side stay two."""
+    w, h = m["width"], m["height"]
+    s = max(16, min(64, 1024 // max(w, h)))                  # pixels to a square
+    px = [bytearray(bytes(_PLAN_FLOOR) * (w * s)) for _ in range(h * s)]
+    for f in m.get("features", [])[:14]:
+        x0, y0 = max(0, int(f.get("x", 0))), max(0, int(f.get("y", 0)))
+        x1, y1 = min(w, x0 + int(f.get("w", 1))), min(h, y0 + int(f.get("h", 1)))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        inset = 0 if f.get("kind") == "wall" else max(2, s // 10)
+        edge = max(1, s // 32)
+        colour = _material(f)
+        dark = tuple(int(c * 0.6) for c in colour)
+        left, top, right, bottom = x0 * s + inset, y0 * s + inset, x1 * s - inset, y1 * s - inset
+        for y in range(top, bottom):
+            rim = y < top + edge or y >= bottom - edge
+            row = bytes(dark) * (right - left) if rim else (bytes(dark) * edge + bytes(colour) * (right - left - 2 * edge)
+                                                           + bytes(dark) * edge)
+            px[y][left * 3:right * 3] = row
+    return _png(w * s, h * s, [bytes(r) for r in px])
+
+
+def _plan_place(f: dict, w: int, h: int) -> str:
+    """Where a feature stands on the plan, in words and in squares counted from the top left."""
+    x, y, fw, fh = int(f.get("x", 0)), int(f.get("y", 0)), int(f.get("w", 1)), int(f.get("h", 1))
+    shape = ("a single square" if fw == fh == 1 else
+             f"a {fw}-by-{fh} strip" if max(fw, fh) >= 3 * min(fw, fh) else f"a {fw}-by-{fh} block")
+    sides = [side for side, on in (("top", y == 0), ("bottom", y + fh >= h), ("left", x == 0),
+                                   ("right", x + fw >= w)) if on]
+    if sides:
+        near = "against the " + " and ".join(sides) + (" edges" if len(sides) > 1 else " edge")
+    else:
+        cx, cy = (x + fw / 2) / w, (y + fh / 2) / h
+        near = (("near the top" if cy < 0.34 else "near the bottom" if cy > 0.66 else "halfway down") + ", "
+                + ("on the left" if cx < 0.34 else "on the right" if cx > 0.66 else "in the middle"))
+    cols = f"column {x + 1}" if fw == 1 else f"columns {x + 1} to {x + fw}"
+    rows = f"row {y + 1}" if fh == 1 else f"rows {y + 1} to {y + fh}"
+    return f"{shape} {near} ({cols}, {rows})"
+
+
+def _natural_art_prompt(campaign: str, m: dict, scene: str) -> str:
+    """What to ask the painter for with the natural floor plan: keep the plan where it stands, seen
+    straight down, each block the thing named for where it is."""
+    notes = _get(campaign, "setting", "notes") or {}
+    w, h = m["width"], m["height"]
+    blocks = [f"{str(f.get('name') or f.get('kind') or 'feature')[:40]}: {_plan_place(f, w, h)}"
+              for f in m.get("features", [])[:14]]
+    mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
+    return ("Restyle the attached floor plan as a hand-painted battle map for a tabletop roleplaying game. "
+            "It is seen straight down from above, like an architect's floor plan, with no perspective at all: "
+            "every object shows only its top. A chair is a small square seat, a table is its tabletop, a "
+            "candle-stand is a small round base ringed with flames, a door is a narrow strip of planks across "
+            "its doorway, a pillar is a circle, a staircase is a row of steps. Nothing is drawn from the side, "
+            "nothing stands up out of the picture, and nothing reaches beyond its own block. "
+            "Keep the composition exactly as it is: every block stays where it is, at its size and shape, and "
+            "nothing is moved, enlarged, added or removed. "
+            f"The plan is {w} squares wide and {h} deep, counted from the top left; the squares are not drawn. "
+            "Each block is one thing, painted to fill its block: " + "; ".join(blocks) + ". "
+            "The plan's flat colours only hint at what each thing is made of: paint every surface with real "
+            "texture, light and shadow, and leave no flat coloured patches. The pale grey around the blocks is "
+            "bare floor: paint it as the floor of the place, all of one piece, with nothing on it. "
+            f"The place: {scene.strip()[:300] or 'the room its contents suggest'}. "
+            + (f"World and mood: {mood}. " if mood else "")
+            + "The picture shows only the floor, from edge to edge: the walls of the place lie just outside it "
+              "and are not drawn. No people, no creatures, no tokens, no grid lines, no writing, no labels, no "
+              "border and no compass.")
+
+
+def art_view(name: str, width: int = 1024) -> dict:
+    """A painting's pixels, for a Claude that cannot see the card: the picture as a JPEG no wider than
+    `width`, in base64. `name` is the file name at the end of its /art/ address."""
+    import base64
+    import io
+    name = str(name).strip().rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
+        raise GameError("Give the file name at the end of a picture's /art/ address.")
+    path = os.path.join(ART_DIR, name)
+    if not os.path.exists(path):
+        raise GameError(f"No picture called {name} on the engine.")
+    data = open(path, "rb").read()
+    size = [0, 0]
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        size = list(im.size)
+        if im.size[0] > width:
+            im.thumbnail((int(width), int(width) * 4))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=85)
+        data = out.getvalue()
+    except Exception:
+        pass
+    return {"name": name, "painted_size": size, "base64": base64.b64encode(data).decode()}
+
+
 def _gemini_image(prompt: str, aspect: str, plan: bytes = b"", model: str = "") -> tuple[bytes, str, str]:
     """Ask Gemini for one picture: its bytes, its type and the model that made it. The key travels in a
     header and is never part of an error."""
@@ -1729,9 +1907,10 @@ def _painted_today() -> tuple[int, int]:
     return made, int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 50)
 
 
-def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "") -> dict:
+def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "", style: str = "") -> dict:
     """Have Gemini paint the place under the battle map's grid, once for the map that is set. `scene` is one
-    line on what the place looks like. remove=True takes the painting away again."""
+    line on what the place looks like. remove=True takes the painting away again. style='natural' hands the
+    painter a floor plan in natural colours, to be seen straight down, instead of one in label colours."""
     m = _get(campaign, "map", "map")
     if not m:
         raise GameError("No battle map is set. Call set_battle_map first.")
@@ -1747,12 +1926,17 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
               "4:5": 0.8, "3:4": 0.75, "2:3": 2 / 3, "9:16": 9 / 16}
     aspect = min(shapes, key=lambda k: abs(shapes[k] - m["width"] / m["height"]))
     began = time.time()
-    data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect,
-                                      _plan_png(m) if m.get("features") else b"", model)
+    natural = str(style).strip().lower() == "natural" and bool(m.get("features"))
+    if natural:
+        data, kind, model = _gemini_image(_natural_art_prompt(campaign, m, scene), aspect, _natural_plan_png(m), model)
+    else:
+        data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect,
+                                          _plan_png(m) if m.get("features") else b"", model)
     name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
     with open(os.path.join(ART_DIR, name), "wb") as f:
         f.write(data)
-    m["art"] = {"file": name, "model": model, "scene": scene.strip()[:300], "made": int(time.time())}
+    m["art"] = {"file": name, "model": model, "scene": scene.strip()[:300], "made": int(time.time()),
+                **({"style": "natural"} if natural else {})}
     _put(campaign, "map", "map", m)
     out = {"painted": True, "model": model, "seconds": round(time.time() - began, 1),
            "kilobytes": len(data) // 1024, "painted_in_the_last_day": made + 1, "daily_limit": limit,
@@ -3114,7 +3298,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
         rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
-        illustrate)}
+        illustrate, art_view)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")

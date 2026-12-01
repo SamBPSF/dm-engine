@@ -1374,4 +1374,64 @@ os.environ.pop("GEMINI_DAILY_IMAGES")
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 
+# the natural floor plan: each thing in a plain version of its own colour, told apart by where it stands
+mat = lambda name, kind="other": g._material({"name": name, "kind": kind})  # noqa: E731
+wood, stone, metal = g._KIND_MATERIAL["cover"], g._MATERIALS[1][0], g._MATERIALS[2][0]
+assert (mat("Stone coffin"), mat("Lot tables"), mat("Candle-stand"), mat("Chandelier rope cleat")) == (stone, wood, metal, metal)
+assert mat("Iron gate") == metal and mat("Stone stairs up") == stone and mat("Open pit") == g._MATERIALS[4][0]
+assert mat("Mystery", "wall") == g._KIND_MATERIAL["wall"] and mat("Something", "cover") == wood
+hall = {"width": 12, "height": 8, "features": [
+    {"name": "Long table", "kind": "cover", "x": 5, "y": 1, "w": 2, "h": 1},
+    {"name": "Benches", "kind": "cover", "x": 7, "y": 2, "w": 4, "h": 4},
+    {"name": "Sideboard", "kind": "other", "x": 11, "y": 1, "w": 1, "h": 6},
+    {"name": "Brass lamp", "kind": "other", "x": 0, "y": 0, "w": 1, "h": 1}]}
+assert g._plan_place(hall["features"][2], 12, 8) == "a 1-by-6 strip against the right edge (column 12, rows 2 to 7)"
+assert g._plan_place(hall["features"][3], 12, 8) == "a single square against the top and left edges (column 1, row 1)"
+assert g._plan_place(hall["features"][0], 12, 8) == "a 2-by-1 block near the top, in the middle (columns 6 to 7, row 2)"
+from PIL import Image  # noqa: E402
+import io  # noqa: E402
+plan = Image.open(io.BytesIO(g._natural_plan_png(hall))).convert("RGB")
+assert plan.size == (768, 512)
+assert plan.getpixel((6 * 64, int(1.5 * 64))) == wood and plan.getpixel((32, 32)) == metal   # the thing's own colour
+assert plan.getpixel((11 * 64, 4 * 64)) == g._PLAN_FLOOR                                      # floor between two things side by side
+assert plan.getpixel((2, 32)) == g._PLAN_FLOOR and plan.getpixel((300, 400)) == g._PLAN_FLOOR
+NP = "natural-plan"
+g.set_battle_map(NP, 12, 8, hall["features"], {})
+os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
+asked = []
+g._gemini_image = lambda prompt, aspect, plan=b"", model="": (asked.append((prompt, aspect, plan)) or (big, "image/png", "m"))
+painted = g.map_art(NP, "a long hall at dusk", style="natural")
+prompt, aspect, sent = asked[-1]
+assert painted["painted"] and aspect == "3:2" and sent == g._natural_plan_png(g._get(NP, "map", "map"))
+assert "straight down from above" in prompt and "Long table: a 2-by-1 block near the top, in the middle (columns 6 to 7, row 2)" in prompt
+assert "red block" not in prompt and "a long hall at dusk" in prompt and g._get(NP, "map", "map")["art"]["style"] == "natural"
+g.map_art(NP, "a long hall at dusk")                                                      # the label plan stays the default
+assert "the red block is Long table" in asked[-1][0] and "style" not in g._get(NP, "map", "map")["art"]
+# over a painting the features are one group, which the card hides until the player asks
+svg = g.battle_map(NP)["map"]["svg"]
+assert svg.count('<g class="feats">') == 1 and svg.index('<g class="feats">') < svg.index(">Long table<") < svg.index("</g>")
+xml.dom.minidom.parseString(svg)
+g.map_art(NP, remove=True)
+assert "feats" not in g.battle_map(NP)["map"]["svg"]
+# a portrait's band keeps a hyphen that belongs to the name, and drops one added to wrap it
+for nm in ("Marie-Claire", "Josephine", "Tin Swordsman A", "Tin Swordsman B"):
+    g.upsert_entity(NP, nm, "npc" if "Tin" not in nm else "creature", {"max_hp": 9, "ac": 10})
+g.set_battle_map(NP, 12, 8, [], {"Marie-Claire": [0, 0], "Josephine": [2, 0], "Tin Swordsman A": [4, 0], "Tin Swordsman B": [6, 0]})
+g.token_art(NP, looks={"Marie-Claire": "a woman", "Josephine": "a woman", "Tin Swordsman A": "a tin soldier"})
+bands = re.findall(r'fill="#FAF9F5" text-anchor="middle" dominant-baseline="central">([^<]*)<', g.battle_map(NP)["map"]["svg"])
+assert sorted(bands) == ["Josephine", "Marie-Claire", "Swordsman A", "Swordsman B"], bands
+# a painting's pixels for a Claude that cannot see the card, through the route open to any chat
+pic = g._get(NP, "entity", g._slug("Josephine"))["token_art"]["file"]
+seen = g.open_sealed(NP, f'call: art_view {{"name": "https://engine.test/art/{pic}", "width": 100}}')
+shown = Image.open(io.BytesIO(__import__("base64").b64decode(seen["base64"])))
+assert seen["name"] == pic and shown.format == "JPEG" and shown.size[0] <= 100 and seen["painted_size"][0] > 100
+for bad in ("../../engine.py", "0" * 32 + ".jpg"):
+    try:
+        g.art_view(bad)
+        raise AssertionError("art_view opened something that is not a painting")
+    except g.GameError:
+        pass
+g._gemini_image = real_painter
+os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
+
 print("all engine checks passed")
