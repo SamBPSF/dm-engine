@@ -1268,7 +1268,7 @@ done = g.token_art(PL, looks={"Mara Ellery": "a woman in a travelling coat", "Br
 assert done["painted"] and sorted(done["tokens"]) == sorted(n for n, _ in cast) and "not_painted" not in done
 assert len(asked) == 4 and {a[1:] for a in asked} == {("1:1", "fast")}                    # the two ghouls are one picture
 assert any("bearded man-at-arms" in a[0] for a in asked) and not any("the same again" in a[0] for a in asked)
-assert done["painted_in_the_last_day"] == before + 4 == len(os.listdir(g.ART_DIR))
+assert done["painted_in_the_last_day"] == before + 4 == len(os.listdir(g.ART_DIR)) and done["daily_limit"] == 50
 assert file_of("Crypt Ghoul A") == file_of("Crypt Ghoul B") != file_of("Mara Ellery")
 assert "portraits" not in g.set_battle_map(PL, 8, 6, [], spots)                            # everyone has one now
 assert g.battle_map(PL)["map"]["svg"].count("<clipPath") == 5
@@ -1336,6 +1336,8 @@ assert f'<image href="{shown["link"]}"' in shown["svg"] and 'viewBox="0 0 680 ' 
 xml.dom.minidom.parseString(shown["svg"])
 assert os.path.exists(os.path.join(g.ART_DIR, shown["link"].rsplit("/", 1)[1])) and "link" in shown["how_to_show"]
 assert shown["painted_in_the_last_day"] == before + 1
+# fifty pictures a day unless the engine is told otherwise, and every painting says where the day stands
+assert "GEMINI_DAILY_IMAGES" not in os.environ and g._painted_today()[1] == 50 == shown["daily_limit"]
 # the same title shows the same picture again, and says so if something else was asked for under it
 again = g.illustrate(PX, "the  Causeway")
 assert again["shown_again"] and not again["painted"] and again["link"] == shown["link"] and len(asked) == 1

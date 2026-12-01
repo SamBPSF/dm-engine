@@ -1726,7 +1726,7 @@ def _painted_today() -> tuple[int, int]:
     os.makedirs(ART_DIR, exist_ok=True)
     day = time.time() - 86400
     made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
-    return made, int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 25)
+    return made, int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 50)
 
 
 def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "") -> dict:
@@ -1755,7 +1755,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
     m["art"] = {"file": name, "model": model, "scene": scene.strip()[:300], "made": int(time.time())}
     _put(campaign, "map", "map", m)
     out = {"painted": True, "model": model, "seconds": round(time.time() - began, 1),
-           "kilobytes": len(data) // 1024, "painted_in_the_last_day": made + 1,
+           "kilobytes": len(data) // 1024, "painted_in_the_last_day": made + 1, "daily_limit": limit,
            "next": "Call map_view to show the player the painted map."}
     if not _public_base():
         out["warning"] = "The engine does not know its own address (PUBLIC_URL), so the card cannot fetch the painting."
@@ -1914,7 +1914,7 @@ def token_art(campaign: str, name: str = "", look: str = "", remove: bool = Fals
     out: dict[str, Any] = {"painted": bool(done), "tokens": done}
     if done:
         out.update(model=model, seconds=round(time.time() - began, 1), kilobytes=max(1, size // 1024),
-                   painted_in_the_last_day=made + pictures)
+                   painted_in_the_last_day=made + pictures, daily_limit=limit)
     if kept:
         out["kept_their_portrait"] = kept
         if not done:
@@ -2052,7 +2052,8 @@ def illustrate(campaign: str, title: str = "", what: str = "", kind: str = "scen
            "model": used, "made": int(time.time())}
     _put(campaign, "picture", _slug(title), rec)
     return _picture_card(rec, painted=True, model=used, seconds=round(time.time() - began, 1),
-                         kilobytes=max(1, len(ready) // 1024), painted_in_the_last_day=made + 1)
+                         kilobytes=max(1, len(ready) // 1024), painted_in_the_last_day=made + 1,
+                         daily_limit=limit)
 
 
 def _avg(expr: str, dice_only: bool = False) -> float:
