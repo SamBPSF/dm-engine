@@ -1700,6 +1700,21 @@ def _material(f: dict) -> tuple[int, int, int]:
     return _KIND_MATERIAL.get(f.get("kind", "other"), _KIND_MATERIAL["other"])
 
 
+# Plural names that still name one thing spread over its squares, not one thing to each square.
+_ONE_THING = set("stairs steps ruins remains embers coals flames reeds rushes rapids shallows gallows stocks doors "
+                 "gates drapes curtains bars railings rails tracks battlements ramparts waters woods grounds brambles "
+                 "thorns vines roots weeds".split())
+
+
+def _several(f: dict) -> bool:
+    """Whether a feature is several of a thing, one to each of its squares ("Chairs (west)", "Lot tables"),
+    going by its name's last word being plural."""
+    words = re.findall(r"[a-z]+", re.sub(r"\(.*?\)", " ", str(f.get("name", "")).lower()))
+    head = words[-1] if words else ""
+    return (int(f.get("w", 1)) * int(f.get("h", 1)) > 1 and len(head) > 3 and head.endswith("s")
+            and not head.endswith(("ss", "us", "is", "as")) and head not in _ONE_THING)
+
+
 def _png(width: int, height: int, rows: list[bytes]) -> bytes:
     """A PNG from rows of RGB bytes, written by hand so the engine needs no imaging library."""
     import struct
@@ -1714,10 +1729,12 @@ def _png(width: int, height: int, rows: list[bytes]) -> bytes:
 
 def _natural_plan_png(m: dict) -> bytes:
     """The map's floor plan in natural colours: a pale floor, and each feature a block of its material's
-    colour with a darker edge, set in a little from its squares so that two things side by side stay two."""
+    colour with a darker edge, set in a little from its squares so that two things side by side stay two.
+    Several of a thing (rows of chairs) are drawn one to each square, so that is how they are painted."""
     w, h = m["width"], m["height"]
     s = max(16, min(64, 1024 // max(w, h)))                  # pixels to a square
     px = [bytearray(bytes(_PLAN_FLOOR) * (w * s)) for _ in range(h * s)]
+    seen: dict[tuple, int] = {}                              # things of the same material get different shades of it
     for f in m.get("features", [])[:14]:
         x0, y0 = max(0, int(f.get("x", 0))), max(0, int(f.get("y", 0)))
         x1, y1 = min(w, x0 + int(f.get("w", 1))), min(h, y0 + int(f.get("h", 1)))
@@ -1725,14 +1742,20 @@ def _natural_plan_png(m: dict) -> bytes:
             continue
         inset = 0 if f.get("kind") == "wall" else max(2, s // 10)
         edge = max(1, s // 32)
-        colour = _material(f)
+        base = _material(f)
+        tone = (1.0, 1.25, 0.8)[seen.get(base, 0) % 3]
+        seen[base] = seen.get(base, 0) + 1
+        colour = tuple(min(255, int(c * tone)) for c in base)
         dark = tuple(int(c * 0.6) for c in colour)
-        left, top, right, bottom = x0 * s + inset, y0 * s + inset, x1 * s - inset, y1 * s - inset
-        for y in range(top, bottom):
-            rim = y < top + edge or y >= bottom - edge
-            row = bytes(dark) * (right - left) if rim else (bytes(dark) * edge + bytes(colour) * (right - left - 2 * edge)
-                                                           + bytes(dark) * edge)
-            px[y][left * 3:right * 3] = row
+        pieces = ([(x, y, x + 1, y + 1) for y in range(y0, y1) for x in range(x0, x1)] if _several(f) else
+                  [(x0, y0, x1, y1)])
+        for a, b, c, d in pieces:
+            left, top, right, bottom = a * s + inset, b * s + inset, c * s - inset, d * s - inset
+            for y in range(top, bottom):
+                rim = y < top + edge or y >= bottom - edge
+                row = (bytes(dark) * (right - left) if rim else
+                       bytes(dark) * edge + bytes(colour) * (right - left - 2 * edge) + bytes(dark) * edge)
+                px[y][left * 3:right * 3] = row
     return _png(w * s, h * s, [bytes(r) for r in px])
 
 
@@ -1760,6 +1783,7 @@ def _natural_art_prompt(campaign: str, m: dict, scene: str) -> str:
     notes = _get(campaign, "setting", "notes") or {}
     w, h = m["width"], m["height"]
     blocks = [f"{str(f.get('name') or f.get('kind') or 'feature')[:40]}: {_plan_place(f, w, h)}"
+              + (f", one in each of its {int(f.get('w', 1)) * int(f.get('h', 1))} squares" if _several(f) else "")
               for f in m.get("features", [])[:14]]
     mood = " ".join(str(notes.get(k, "")) for k in ("setting", "tone")).strip()[:300] if isinstance(notes, dict) else ""
     return ("Restyle the attached floor plan as a hand-painted battle map for a tabletop roleplaying game. "
@@ -1771,7 +1795,8 @@ def _natural_art_prompt(campaign: str, m: dict, scene: str) -> str:
             "Keep the composition exactly as it is: every block stays where it is, at its size and shape, and "
             "nothing is moved, enlarged, added or removed. "
             f"The plan is {w} squares wide and {h} deep, counted from the top left; the squares are not drawn. "
-            "Each block is one thing, painted to fill its block: " + "; ".join(blocks) + ". "
+            "Each block is one thing, painted to fill its block, and where the plan splits a block into small "
+            "squares it is several of a thing, one in each small square, in neat rows: " + "; ".join(blocks) + ". "
             "The plan's flat colours only hint at what each thing is made of: paint every surface with real "
             "texture, light and shadow, and leave no flat coloured patches. The pale grey around the blocks is "
             "bare floor: paint it as the floor of the place, all of one piece, with nothing on it. "

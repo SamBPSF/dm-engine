@@ -1395,6 +1395,14 @@ assert plan.size == (768, 512)
 assert plan.getpixel((6 * 64, int(1.5 * 64))) == wood and plan.getpixel((32, 32)) == metal   # the thing's own colour
 assert plan.getpixel((11 * 64, 4 * 64)) == g._PLAN_FLOOR                                      # floor between two things side by side
 assert plan.getpixel((2, 32)) == g._PLAN_FLOOR and plan.getpixel((300, 400)) == g._PLAN_FLOOR
+# several of a thing are drawn one to each square, and a second thing of the same material in another shade
+assert [g._several({"name": n, "w": 2, "h": 2}) for n in ("Chairs (west)", "Lot tables", "Stone coffins", "Pillars")] == [True] * 4
+assert not any(g._several({"name": n, "w": 2, "h": 2}) for n in ("Double doors", "Stairs", "Rostrum", "Dais", "Glass", "Brambles"))
+assert not g._several({"name": "Crates", "w": 1, "h": 1})
+assert plan.getpixel((8 * 64, 3 * 64 + 32)) == g._PLAN_FLOOR                                  # between two benches
+bench = plan.getpixel((7 * 64 + 32, 2 * 64 + 32))
+assert bench != wood and abs(bench[0] - int(wood[0] * 1.25)) <= 1                             # the second wooden thing
+assert "Benches: a 4-by-4 block" in g._natural_art_prompt("x", hall, "") and "one in each of its 16 squares" in g._natural_art_prompt("x", hall, "")
 NP = "natural-plan"
 g.set_battle_map(NP, 12, 8, hall["features"], {})
 os.environ["GEMINI_API_KEY"], os.environ["PUBLIC_URL"] = "test-key-not-real", "https://engine.test"
