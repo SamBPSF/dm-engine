@@ -274,7 +274,8 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
 @mcp.tool()
 def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style: str = "", notes: str = "",
               of: str = "", fix: str = "", size: str = "", model: str = "", prompt: str = "",
-              plan_only: bool = False) -> list[str | Picture]:
+              plan_only: bool = False, only: list[list[float]] | None = None, redo: list[int] | None = None,
+              reset: bool = True) -> list[str | Picture]:
     """NOT FOR PLAY. Paint a battle map for a human DM's own table from a floor plan you draw, and get the
     painting back to look at. (In a solo game on this engine, a fight's map is painted with map_art.)
     Lay the place out as `plan`, in 5 ft squares from the top left (x east, y south; halves and quarters
@@ -287,7 +288,8 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     across its wall; call it an opening or an archway for a gap with no door in it), or thing (the default:
     whatever stands in the place). Optional: note (a few words for the painter), colour "#rrggbb", each:
     true (a rect holding several of a thing, one to a square), smooth: true (curves a poly or a line: a
-    pond from six points, a winding path from four). Name each shape for what it is and is made of ("Oak
+    pond from six points, a winding path from four), steps: "east" (a rect that is one straight flight of
+    stairs, with the way it goes DOWN; it is drawn as treads, so the painter does not invent a staircase). Name each shape for what it is and is made of ("Oak
     table", "Stone pillar", "Dirt path"): the name colours it on the plan and tells the painter what to
     paint. Four or more things of one name (the trees of a wood) are told to the painter in one line.
     Draw everything at its true size. The layers are fixed (floors, walls, doors, things), and within one
@@ -297,14 +299,22 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     to keep one campaign's maps alike; empty gives a hand-painted, published-adventure look. notes: anything
     more for the painter.
     plan_only=true draws the plan and shows it to you without painting: check a layout that way first.
-    To correct a painting, call again with `of` (its name) and `fix`: a plain line to each correction,
-    saying what is wrong and how it should be. The plan goes along again. Each painting costs about what a
-    map_art does and takes up to a minute. size: 2K (the default), 1K or 4K. Leave model and prompt empty
+    To correct a painting, call again with `of` (its name) and FENCE the round: redo: [shape numbers] and/or
+    only: [[x, y, w, h], ...] in squares. Each fenced patch (a shape's box with half a square round it, or
+    your rect) is put back to the plan's flat colours, the painter repaints it to match, and only those
+    patches are taken from what it returns: the rest of the map cannot change. Make a patch big enough to
+    cover the whole mistake (an invented platform, the overflow of something painted too large). `fix` adds
+    a plain line on what was wrong; reset=false keeps the patch's paint as the starting point, for a change
+    of look and not of layout. plan_only=true with a fence shows you the painting with its patches reset,
+    unpainted. An unfenced round (`of` and `fix` alone) lets the painter change anything, and it has
+    deleted things it was not asked about: use it only for a change to the whole picture. Each painting
+    costs about what a map_art does and takes up to a minute. size: 2K (the default), 1K or 4K. Leave model and prompt empty
     (prompt replaces the engine's whole request to the painter, for trying other wording).
     You get facts, then pictures only you can see: the painting as it came, then the plan's part of it
     with the squares ruled and lettered and your shapes outlined and numbered over the paint. The DM sees
     nothing until you give them a link."""
-    return _show(engine.paint_map, title, plan, scene, style, notes, of, fix, size, model, prompt, plan_only)
+    return _show(engine.paint_map, title, plan, scene, style, notes, of, fix, size, model, prompt, plan_only,
+                 only, redo, reset)
 
 
 @mcp.tool()

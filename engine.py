@@ -2306,12 +2306,16 @@ _PLAN_KINDS = ("floor", "void", "wall", "door", "thing")
 _PLAN_FORMS = ("rect", "circle", "oval", "poly", "line")
 _PLAN_GAPS = set("arch archway opening doorway gap breach".split())    # a way through a wall with no door in it
 _ART_NAME = re.compile(r"[0-9a-f]{32}\.(png|jpg|webp)")
+_STEP_WAYS = {"north": "n", "up": "n", "top": "n", "n": "n", "south": "s", "down": "s", "bottom": "s", "s": "s",
+              "east": "e", "right": "e", "e": "e", "west": "w", "left": "w", "w": "w"}
+_STEP_WORDS = {"n": "the top of the picture", "s": "the bottom of the picture", "e": "the right", "w": "the left"}
 PLAN_HELP = ("plan: {width, height (whole 5 ft squares), ground (what the open floor or ground is), base "
              "('ground', or 'void' when everything outside the rooms is solid rock), shapes: [...]}. Each "
              "shape: {name, kind, and one of rect [x, y, w, h], circle [cx, cy, r], oval [x, y, w, h], "
              "poly [[x, y], ...], line [[x, y], ...] with `wide`}. Places and sizes are in squares from the "
              "top left and need not be whole numbers. kind: floor (an area of ground; walled: 0.4 puts a wall "
-             "that thick round it), void, wall, door, or thing (the default). smooth: true curves a poly or a line.")
+             "that thick round it), void, wall, door, or thing (the default). smooth: true curves a poly or a line; "
+             "steps: 'east' makes a rect one straight flight of stairs going down that way.")
 
 
 def _num(v: float) -> str:
@@ -2407,6 +2411,12 @@ def _plan_check(plan: Any) -> dict:
             raise GameError(f"Shape {i} ({name}): `wide` and `walled` are numbers of squares.")
         if s.get("each") and form == "rect":
             out["each"] = True
+        if s.get("steps"):
+            way = _STEP_WAYS.get(str(s["steps"]).strip().lower())
+            if not way or form != "rect":
+                raise GameError(f"Shape {i} ({name}): `steps` is the way a straight flight goes DOWN, on a rect: "
+                                "north, south, east or west (up the picture is north).")
+            out["steps"] = way
         colour = s.get("colour") or s.get("color")
         if colour:
             m = re.fullmatch(r"#?([0-9a-fA-F]{6})", str(colour).strip())
@@ -2579,6 +2589,18 @@ def _plan_picture(p: dict, long_side: int = 1536) -> tuple[bytes, dict]:
             for j in range(max(1, int(round(shh)))):
                 for i in range(max(1, int(round(sw)))):
                     block(d, sh, col, dark, edge, at=[x + i + inset, y + j + inset, 1 - 2 * inset, 1 - 2 * inset])
+        elif sh.get("steps"):                                      # a flight: treads side by side, darker as they go down
+            x, y, sw, shh = sh["at"]
+            along = sw if sh["steps"] in "ew" else shh
+            treads = max(3, int(round(along * 2.5)))
+            for i in range(treads):
+                j = i if sh["steps"] in "es" else treads - 1 - i  # the first tread drawn is the highest
+                shade = tuple(min(255, int(v * (1.2 - 0.55 * i / (treads - 1)))) for v in col)
+                at = ([x + j * sw / treads, y, sw / treads, shh] if sh["steps"] in "ew" else
+                      [x, y + j * shh / treads, sw, shh / treads])
+                block(d, sh, shade, tuple(int(v * 0.55) for v in shade), max(1, edge // 2), at=at)
+            (x0, y0), (x1, y1) = px(x, y), px(x + sw, y + shh)
+            d.rectangle([x0, y0, x1 - 1, y1 - 1], outline=dark, width=edge)
         else:
             block(d, sh, col, dark, edge)
     im = im.resize((size[0] // 2, size[1] // 2), Image.LANCZOS)
@@ -2636,6 +2658,9 @@ def _plan_legend(p: dict) -> list[dict]:
         line = f"{s['name']}: {form} {_plan_where(box, w, h)}"
         if s.get("each"):
             line += f", one in each of its {max(1, int(round(fw))) * max(1, int(round(fh)))} squares"
+        if s.get("steps"):
+            line += (", one straight flight of steps and nothing else, the treads side by side as the plan draws "
+                     f"them, going down toward {_STEP_WORDS[s['steps']]}")
         if s.get("note"):
             line += f", {s['note']}"
         out.append({"n": s["n"], "name": s["name"], "kind": s["kind"], "line": line,
@@ -2728,7 +2753,9 @@ def _table_map_prompt(p: dict, c: dict, scene: str, style: str = "", notes: str 
         text += ("The near-black areas are solid rock or lie outside the place: paint them as flat darkness "
                  "with nothing in them. ")
     if said["door"]:
-        text += "Doors and openings, each exactly where the plan has it: " + "; ".join(said["door"]) + ". "
+        text += ("Doors and openings, each exactly where the plan has it and no bigger than its strip. A door is "
+                 "seen from above, edge on: a narrow strip of planks lying inside the thickness of its wall, never "
+                 "a door drawn from the front and never reaching into the room: " + "; ".join(said["door"]) + ". ")
     if said["thing"]:
         rows = ("" if not any(s.get("each") for s in p["shapes"]) else
                 ", and where the plan splits a block into small squares it is several of a thing, one in each "
@@ -2763,6 +2790,108 @@ def _map_fix_prompt(p: dict, fix: str, scene: str = "") -> str:
             "The map is still seen straight down with no perspective, and nothing is added to bare ground. "
             + (f"The place: {' '.join(str(scene).split())[:300]}. " if str(scene).strip() else "")
             + _MAP_NEVER)
+
+
+def _fence(p: dict, only: Any = None, redo: Any = None) -> list[list[float]]:
+    """The patches of a map that a correcting round may change, each as left, top, right, bottom in squares:
+    the [x, y, w, h] rects given in `only`, and for each shape numbered in `redo` its own box with half a
+    square round it. Asking the painter to change one thing has cost another thing elsewhere, so a
+    correction is fenced: only these patches are taken from what it paints."""
+    w, h = p["width"], p["height"]
+    boxes = []
+    for r in only or []:
+        try:
+            x, y, rw, rh = (float(v) for v in r)
+        except (TypeError, ValueError):
+            raise GameError("`only` is a list of [x, y, w, h] patches, in squares from the plan's top left.")
+        boxes.append((x, y, x + rw, y + rh))
+    shapes = {s["n"]: s for s in p["shapes"]}
+    for n in redo or []:
+        try:
+            x0, y0, x1, y1 = _shape_box(shapes[int(n)])
+        except (KeyError, TypeError, ValueError):
+            raise GameError(f"`redo` lists shapes by their numbers on the plan, 1 to {len(shapes)}: there is no {n}.")
+        boxes.append((x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5))
+    if len(boxes) > 12:
+        raise GameError("At most 12 patches in one round.")
+    out = []
+    for x0, y0, x1, y1 in boxes:
+        x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(float(w), x1), min(float(h), y1)
+        if x1 - x0 < 0.25 or y1 - y0 < 0.25:
+            raise GameError("A patch lies off the plan, or is less than a quarter of a square across.")
+        out.append([round(x0, 3), round(y0, 3), round(x1, 3), round(y1, 3)])
+    return out
+
+
+def _fence_px(c: dict, size: tuple, box: list, grow: int = 0) -> tuple[int, int, int, int]:
+    """A patch's box in a picture's own pixels, the picture taken to fill its canvas edge to edge."""
+    sx, sy = size[0] / c["cw"], size[1] / c["ch"]
+    return (int(round((c["ox"] + box[0]) * sx)) - grow, int(round((c["oy"] + box[1]) * sy)) - grow,
+            int(round((c["ox"] + box[2]) * sx)) + grow, int(round((c["oy"] + box[3]) * sy)) + grow)
+
+
+def _fence_reset(base, plan_png: bytes, c: dict, regions: list):
+    """A painting with each fenced patch put back to the floor plan's flat colours: what the painter is
+    handed in a fenced round. Restyling flat blocks where they lie is what it does best, and it is given
+    nothing of the old mistake to keep."""
+    import io
+    from PIL import Image
+    plan = Image.open(io.BytesIO(plan_png)).convert("RGB").resize(base.size, Image.LANCZOS)
+    start = base.copy()
+    for box in regions:
+        r = _fence_px(c, base.size, box)
+        start.paste(plan.crop(r), r[:2])
+    return start
+
+
+def _fence_merge(base, new, c: dict, regions: list):
+    """The earlier painting with only its fenced patches taken from the new one, their edges faded over a
+    quarter of a square so that no seam shows. Everything else is the earlier painting, pixel for pixel."""
+    from PIL import Image, ImageDraw, ImageFilter
+    if new.size != base.size:
+        new = new.resize(base.size, Image.LANCZOS)
+    soft = max(4, int(round(min(base.size[0] / c["cw"], base.size[1] / c["ch"]) / 4)))
+    mask = Image.new("L", base.size, 0)
+    d = ImageDraw.Draw(mask)
+    for box in regions:
+        d.rectangle(_fence_px(c, base.size, box, soft // 2), fill=255)
+    return Image.composite(new, base, mask.filter(ImageFilter.GaussianBlur(soft / 4)))
+
+
+def _map_patch_prompt(p: dict, regions: list, fix: str = "", scene: str = "", reset: bool = True) -> str:
+    """What to ask the painter for in a fenced round: the painting goes first, with its patches put back to
+    the plan's flat colours, and the whole plan second."""
+    w, h, n = p["width"], p["height"], len(regions)
+    shape = {s["n"]: s for s in p["shapes"]}
+
+    def reaches(e: dict) -> bool:
+        b = _shape_box(shape[e["n"]])
+        return any(b[0] < r[2] and b[2] > r[0] and b[1] < r[3] and b[3] > r[1] for r in regions)
+
+    there = [e["line"] for e in _plan_legend(p) if e["kind"] in ("thing", "door") and reaches(e)]
+    where = "; ".join(_plan_where(tuple(r), w, h) for r in regions)
+    text = ("The first picture is a hand-painted battle map for a tabletop roleplaying game, seen straight down "
+            "from above. The second picture is the floor plan it was painted from. ")
+    if reset:
+        text += (("One patch of the map has" if n == 1 else f"{n} patches of the map have")
+                 + " been cut out and replaced by the matching piece of the floor plan, in flat colours: " + where
+                 + ". Paint " + ("that patch" if n == 1 else "each of those patches") + " so that it belongs to "
+                 "the map: the same style, textures, colours and light as the painting around it, joined to it "
+                 "without a seam. In a patch, paint exactly what its flat colours show and nothing else: each "
+                 "flat block becomes the thing named for it, filling its block and no bigger, and the plain "
+                 "ground colour becomes the same floor or ground the painting has beside it, with nothing "
+                 "standing on it. ")
+    else:
+        text += ("Paint the map again, changing only " + ("this part" if n == 1 else "these parts") + " of it: "
+                 + where + ". ")
+    if there:
+        text += "What the plan has there: " + "; ".join(there) + ". "
+    if str(fix).strip():
+        text += " ".join(str(fix).split())[:1500] + " "
+    return (text + "Everything outside " + ("the patch" if n == 1 else "the patches") + " stays exactly as it is in "
+            "the first picture, to the last detail. The map is still seen straight down with no perspective: "
+            "every object shows only its top, and nothing is drawn from the side. "
+            + (f"The place: {' '.join(str(scene).split())[:300]}. " if str(scene).strip() else "") + _MAP_NEVER)
 
 
 def _art_name(name: str) -> str:
@@ -2849,6 +2978,8 @@ def _map_look(rec: dict, data: bytes, width: int = 1024, grid: bool = True, outl
         for gy in range(math.floor(y0), math.ceil(y1)):
             if qy >= 14 or gy % 2 == 0:
                 d.text((m / 2, at(x0, gy + 0.5)[1]), str(gy + 1), fill=(235, 232, 225, 255), font=font, anchor="mm")
+    for box in rec.get("fenced") or []:                           # what a fenced round was allowed to change
+        d.rectangle([*at(box[0], box[1]), *at(box[2], box[3])], outline=(255, 220, 40, 255), width=2)
     if outlines:
         for s in p["shapes"]:
             if s["kind"] == "void" or (s["kind"] == "floor" and not s.get("walled")):
@@ -2877,6 +3008,13 @@ def _map_look(rec: dict, data: bytes, width: int = 1024, grid: bool = True, outl
     return out.getvalue()
 
 
+def _jpeg(im, quality: int = 90) -> bytes:
+    import io
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
 def _small(data: bytes, width: int = 1024) -> bytes:
     """A painting as it came, shrunk to a JPEG for Claude to look at."""
     import io
@@ -2891,32 +3029,61 @@ def _small(data: bytes, width: int = 1024) -> bytes:
 
 def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style: str = "", notes: str = "",
               of: str = "", fix: str = "", size: str = "", model: str = "", prompt: str = "",
-              plan_only: bool = False) -> tuple[dict, list[bytes]]:
+              plan_only: bool = False, only: list | None = None, redo: list | None = None,
+              reset: bool = True) -> tuple[dict, list[bytes]]:
     """Paint a battle map for the DM's own table from a floor plan, or correct one already painted. Returns
     what was done and pictures for Claude to look at: the painting as it came, then the same with the plan's
-    squares and shapes drawn over it. `of` and `fix` paint an earlier painting again with corrections;
-    plan_only draws the plan and paints nothing."""
+    squares and shapes drawn over it. `of` and `fix` paint an earlier painting again with corrections, and
+    `only` or `redo` fence that round to a few patches, which are first put back to the plan (reset) and
+    which alone are taken from what the painter returns. plan_only draws the plan, or the painting with its
+    fenced patches reset, and paints nothing."""
     import io
+    from PIL import Image
     earlier = _map_rec(of) if str(of).strip() else None
-    if earlier and not str(fix).strip() and not str(prompt).strip():
-        raise GameError("Say what to correct in `fix`: what is wrong and how it should be, a line to each thing.")
+    if (only or redo) and not earlier:
+        raise GameError("`only` and `redo` fence a correcting round: give `of`, the painting to correct.")
+    if earlier and not (str(fix).strip() or str(prompt).strip() or only or redo):
+        raise GameError("Say what to correct in `fix`: what is wrong and how it should be, a line to each thing. "
+                        "Or fence the round with `redo` (shape numbers) or `only` ([x, y, w, h] patches).")
     if plan is None and not earlier:
         raise GameError("Give the floor plan. " + PLAN_HELP)
     p = _plan_check(plan) if plan is not None else earlier["plan"]
     picture, canvas = _plan_picture(p)
     legend = _plan_legend(p)
+    regions = _fence(p, only, redo) if earlier and (only or redo) else []
+    base = None
+    if earlier:
+        was = os.path.join(ART_DIR, earlier["name"])
+        if not os.path.exists(was):
+            raise GameError(f"The painting {earlier['name']} is no longer on the engine, so it cannot be corrected.")
+        base = Image.open(was).convert("RGB")
+        if regions and reset:                                  # the patches go back to the plan's flat colours
+            start = _fence_reset(base, picture, canvas, regions)
+        else:
+            start = base
     if earlier:
         scene, style = scene or earlier.get("scene", ""), style or earlier.get("style", "")
         title = title or earlier.get("title", "")
     title = " ".join(str(title).split())[:80] or "Untitled map"
-    ask = (str(prompt).strip() or (_map_fix_prompt(p, fix, scene) if earlier else
+    ask = (str(prompt).strip() or (_map_patch_prompt(p, regions, fix, scene, reset) if regions else
+                                   _map_fix_prompt(p, fix, scene) if earlier else
                                    _table_map_prompt(p, canvas, scene, style, notes)))
     facts = {"title": title, "squares": [p["width"], p["height"]], "picture_shape": canvas["ratio"],
              "shapes": [f"{e['n']}. {e['name']} ({e['squares']})" for e in legend]}
+    w, h = p["width"], p["height"]
+    if regions:
+        facts["fenced"] = [_label(min(w - 1, int(r[0] + 0.01)), min(h - 1, int(r[1] + 0.01))) + "-"
+                           + _label(max(0, min(w - 1, int(r[2] - 0.01))), max(0, min(h - 1, int(r[3] - 0.01))))
+                           for r in regions]
     if canvas["ox"] > 0.01 or canvas["oy"] > 0.01:
         facts["margin"] = (f"The plan is not one of the painter's picture shapes, so it sits in a "
                            f"{canvas['ratio']} picture with {_num(max(canvas['ox'], canvas['oy']))} squares "
                            "to spare on two sides; the margin is cut off when the map is finished.")
+    if plan_only and regions:
+        return dict(facts, painted=False, asks=ask,
+                    next="This is the painting the painter would be handed, its fenced patches "
+                         + ("put back to the plan" if reset else "left as they are") + ", and what it would "
+                         "be asked. Nothing was painted."), [_small(_jpeg(start, 95))]
     if plan_only:
         return dict(facts, painted=False, asks=ask,
                     next="This is the plan the painter would be handed, and what it would be asked. Nothing "
@@ -2929,28 +3096,25 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     if size not in ("1K", "2K", "4K"):
         raise GameError("size is 1K, 2K or 4K.")
     began = time.time()
-    before: tuple = ()
-    if earlier:
-        was = os.path.join(ART_DIR, earlier["name"])
-        if not os.path.exists(was):
-            raise GameError(f"The painting {earlier['name']} is no longer on the engine, so it cannot be corrected.")
-        with open(was, "rb") as f:
-            before = ((_small(f.read(), 2048), "image/jpeg"),)
+    before: tuple = ((_small(_jpeg(start, 95), 2048), "image/jpeg"),) if earlier else ()
     # Only the careful painter is asked, and its stand-in if it is refused: the quick ones let a plan drift.
     data, kind, used = _gemini_image(ask, canvas["ratio"], picture, model, size=size, before=before,
                                      patience=150, tries=2)
     try:
-        from PIL import Image
-        painted = list(Image.open(io.BytesIO(data)).size)
+        came = Image.open(io.BytesIO(data)).convert("RGB")
     except Exception:
         raise GameError("The painter answered with something that is not a picture. Nothing was kept.")
+    if regions:                                                # only the fenced patches are taken from it
+        came = _fence_merge(base, came, canvas, regions)
+        data, kind = _jpeg(came, 95), "image/jpeg"
+    painted = list(came.size)
     name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
     os.makedirs(ART_DIR, exist_ok=True)
     with open(os.path.join(ART_DIR, name), "wb") as f:
         f.write(data)
     rec = {"name": name, "title": title, "plan": p, "canvas": canvas, "asked": ask, "scene": str(scene).strip()[:500],
            "style": str(style).strip()[:300], "model": used, "size": painted, "made": int(time.time()),
-           "of": earlier["name"] if earlier else "", "fix": str(fix).strip()[:1500]}
+           "of": earlier["name"] if earlier else "", "fix": str(fix).strip()[:1500], "fenced": regions}
     _map_keep(rec)
     drift = abs(painted[0] / painted[1] - canvas["cw"] / canvas["ch"]) / (canvas["cw"] / canvas["ch"])
     out = dict(facts, painted=True, name=name, link=f"{_public_base()}/art/{name}", model=used,
@@ -2964,6 +3128,9 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
                      "(this name) and `fix`. When it is right, finish_map makes the files for the table."))
     if earlier:
         out["corrects"] = earlier["name"]
+    if regions:
+        out["next"] = ("Only the fenced patches (yellow on the second picture) were taken from the painter: the "
+                       "rest is the earlier painting, pixel for pixel. " + out["next"])
     if drift > 0.02:
         out["warning"] = (f"The painting came back {painted[0]} by {painted[1]}, not the shape that was asked "
                           f"for ({canvas['ratio']}), so the outlines may sit a little off the paint.")

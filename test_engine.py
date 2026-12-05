@@ -1597,12 +1597,84 @@ assert not any(os.path.exists(f) for f in old_files) and "enlarged" in g.finish_
 facts, _ = g.paint_map("Clearing", {"width": 20, "height": 14, "ground": "grass", "shapes": [{"name": "Old oak tree", "circle": [10, 7, 2]}]})
 assert facts["picture_shape"] == "3:2" and "0.5 squares to spare" in facts["margin"]
 assert g.finish_map(facts["name"], px_per_square=50)[0]["size"] == [1000, 700]
+# a fenced round: asked to change one thing, the painter has deleted another, so only the named patches are taken
+# from what it returns. Here it "repaints" the whole map magenta, and all but the patches must survive.
+assert g._fence(checked, only=[[4, 4, 2, 2]], redo=[5]) == [[4.0, 4.0, 6.0, 6.0], [1.5, 1.5, 3.5, 4.5]]
+assert g._fence(checked, only=[[-3, -3, 5, 5]]) == [[0.0, 0.0, 2.0, 2.0]]                # cut to the plan
+for wrong, why in (({"only": [[1, 2, 3]]}, "list of [x, y, w, h]"), ({"redo": [99]}, "there is no 99"),
+                   ({"only": [[40, 40, 2, 2]]}, "off the plan"), ({"only": [[1, 1, 1, 1]] * 13}, "At most 12")):
+    try:
+        g._fence(checked, **wrong)
+        raise AssertionError(f"a bad fence was taken: {wrong}")
+    except g.GameError as ex:
+        assert why in str(ex), ex
+try:
+    g.paint_map("Crypt", crypt, redo=[5])
+    raise AssertionError("a first painting was fenced")
+except g.GameError as ex:
+    assert "give `of`" in str(ex)
+
+
+def magenta(prompt, aspect, plan=b"", model="", **more):
+    asked.append((prompt, aspect, plan, more))
+    out = io.BytesIO()
+    Image.new("RGB", (1264, 848), (255, 0, 255)).save(out, "PNG")       # and at half the size, for good measure
+    return out.getvalue(), "image/png", "stand-in"
+
+
+g._gemini_image = magenta
+shown, pictures = g.paint_map(of=first, redo=[5], only=[[8, 2, 2, 2]], plan_only=True)   # the fence alone, unpainted
+reset_look = Image.open(io.BytesIO(pictures[0])).convert("RGB")
+assert shown["painted"] is False and shown["fenced"] == ["I3-J4", "B2-D5"] and "put back to the plan" in shown["next"]
+assert "2 patches of the map have been cut out" in shown["asks"] and "Stone coffin: a 1-by-2 block" in shown["asks"]
+assert "Wooden stools: a 2-by-2 block" in shown["asks"] and "Stone pillar" not in shown["asks"]   # only what the patches hold
+fenced, pictures = g.paint_map(of=first, redo=[5], only=[[8, 2, 2, 2]], fix="The coffin was painted too large.")
+third = fenced["name"]
+words, _, sent, more = asked[-1]
+assert fenced["corrects"] == first and fenced["fenced"] == ["I3-J4", "B2-D5"] and third.endswith(".jpg")
+assert "The coffin was painted too large." in words and "Everything outside the patches stays exactly" in words
+assert fenced["painted_size"] == [2528, 1696] and fenced["next"].startswith("Only the fenced patches")
+before_im = Image.open(os.path.join(g.ART_DIR, first)).convert("RGB")
+after_im = Image.open(os.path.join(g.ART_DIR, third)).convert("RGB")
+sq = lambda x, y: (int(x * 2528 / 12), int(y * 1696 / 8))  # noqa: E731
+far = lambda a, b: max(abs(i - j) for i, j in zip(a, b))  # noqa: E731
+for x, y in ((2.5, 3), (1.7, 1.7), (3.3, 4.3), (9, 3), (8.1, 2.1)):                      # inside the patches: the new paint
+    assert far(after_im.getpixel(sq(x, y)), (255, 0, 255)) < 12, (x, y)
+for x, y in ((5, 5), (6, 2), (10.6, 3), (9, 4.6), (1, 5.2), (4.1, 3), (0.5, 0.5), (11, 7)):   # everywhere else: as it was
+    assert far(after_im.getpixel(sq(x, y)), before_im.getpixel(sq(x, y))) < 12, (x, y)
+handed = Image.open(io.BytesIO(more["before"][0][0])).convert("RGB")                    # the painter was handed the patches reset
+on = lambda im, x, y: im.getpixel((int(x * im.size[0] / 12), int(y * im.size[1] / 8)))  # noqa: E731
+assert far(on(handed, 2.5, 3), stone) < 12 and far(on(handed, 8.5, 2.5), floor) > 30 and far(on(handed, 5, 5), on(before_im, 5, 5)) < 12
+kept, _ = g.paint_map(of=first, only=[[8, 2, 2, 2]], reset=False, fix="Make the stools darker.")   # a change of look: no reset
+words, _, _, more = asked[-1]
+assert "changing only this part of it" in words and "cut out" not in words
+handed = Image.open(io.BytesIO(more["before"][0][0])).convert("RGB")
+assert far(on(handed, 8.5, 2.5), on(before_im, 8.5, 2.5)) < 12
+assert g._map_rec(third)["fenced"] == [[8.0, 2.0, 10.0, 4.0], [1.5, 1.5, 3.5, 4.5]]
+assert Image.open(io.BytesIO(g.map_proof(third)[1][0])).size == (1044, 707)               # the proof draws the fence too
+g._gemini_image = stand_in
+# a flight of stairs is drawn as treads, lighter at its head, so the painter restyles a flight where it lies
+flight = g._plan_check({"width": 12, "height": 8, "ground": "flagstones", "shapes": [
+    {"name": "Stone stairs down", "rect": [4, 2, 4, 3], "steps": "east"}, {"name": "Stone stairs up", "rect": [1, 6, 2, 1], "steps": "left"}]})
+assert [s["steps"] for s in flight["shapes"]] == ["e", "w"]
+treads = Image.open(io.BytesIO(g._plan_picture(flight)[0])).convert("RGB")
+lum = lambda x, y: sum(treads.getpixel((int(x * 96), int(y * 96))))  # noqa: E731
+assert lum(4.2, 3.5) > lum(6.2, 3.5) > lum(7.8, 3.5) and lum(2.8, 6.5) > lum(1.2, 6.5)     # darker as they go down
+assert "one straight flight of steps and nothing else" in g._plan_legend(flight)[0]["line"] and "toward the right" in g._plan_legend(flight)[0]["line"]
+assert "going down toward the left" in g._plan_legend(flight)[1]["line"]
+for wrong in ({"name": "Stairs", "rect": [1, 1, 2, 2], "steps": "sideways"}, {"name": "Stairs", "circle": [3, 3, 1], "steps": "east"}):
+    try:
+        g._plan_check({"width": 12, "height": 8, "shapes": [wrong]})
+        raise AssertionError("bad steps were taken")
+    except g.GameError as ex:
+        assert "`steps` is the way a straight flight goes DOWN" in str(ex)
+assert "never a door drawn from the front" in g._table_map_prompt(checked, canvas, "a crypt")
 # a chat whose tool list is a day behind reaches the same tools by name, and the pictures come with the facts
 import json  # noqa: E402
 by_name = g.open_sealed("no campaign at all", "call: paint_map " + json.dumps({"title": "Crypt", "plan": crypt, "plan_only": True}))
 assert by_name["painted"] is False and len(by_name["_pictures"]) == 1 and by_name["_pictures"][0][:2] == b"\xff\xd8"
 by_name = g.open_sealed("x", f'call: map_proof {{"name": "{second}", "crop": [1, 1, 4, 4]}}')
-assert by_name["cropped_to"] == [1, 1, 4, 4] and len(by_name["_pictures"]) == 1 and g.open_sealed("x", "call: map_proof {}")["count"] == 3
+assert by_name["cropped_to"] == [1, 1, 4, 4] and len(by_name["_pictures"]) == 1 and g.open_sealed("x", "call: map_proof {}")["count"] == 5
 assert g.open_sealed("x", f'call: finish_map {{"name": "{second}", "px_per_square": 50}}')["size"] == [600, 400]
 assert "paint_map, map_proof, finish_map" in g.MISSING_TOOL
 os.environ["GEMINI_DAILY_IMAGES"] = str(g._painted_today()[0])                        # the day's limit holds for table maps too
