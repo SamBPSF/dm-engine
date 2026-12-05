@@ -38,6 +38,16 @@ Add a custom connector with the URL `https://<domain>/mcp` and a request header:
 - **Battle grid**: areas of effect and cover worked out from the map.
 - **Factions and a travel map**: standing with groups, and routes whose travel time moves the villains' clocks.
 
+## Maps for the table
+
+Apart from the solo game, the engine paints battle maps for a game run by a person. Claude draws the place
+as a floor plan (rooms, walls, doors and things on a grid of 5 ft squares) and `paint_map` hands that plan to
+Gemini to restyle where it stands. The painting comes back to Claude with the plan's squares and shapes drawn
+over it, so that anything painted off its place shows; `paint_map` again with `of` and `fix` corrects it, and
+`finish_map` makes the files: the map cut to its squares, every square the same whole number of pixels,
+once clean for a virtual tabletop and once with the grid ruled. These need `GEMINI_API_KEY`, and count
+toward `GEMINI_DAILY_IMAGES` like every other painting.
+
 ## Characters
 
 Player characters are kept in a library, apart from any campaign. Each new campaign takes a rested copy.
