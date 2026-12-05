@@ -1222,7 +1222,8 @@ def _square(m: dict, xy: list[int]) -> list[int]:
 
 
 def _col(x: int) -> str:
-    return chr(65 + x) if x < 26 else "A" + chr(65 + x - 26)
+    """A column's letters, as a spreadsheet has them: A to Z, then AA to AZ, BA to BZ and on."""
+    return chr(65 + x) if x < 26 else chr(64 + x // 26) + chr(65 + x % 26)
 
 
 def _label(x: int, y: int) -> str:
@@ -2297,7 +2298,8 @@ def illustrate(campaign: str, title: str = "", what: str = "", kind: str = "scen
 # A battle map for a human DM's own table, apart from any campaign or fight kept on this engine. Claude lays
 # the place out as a floor plan: shapes on a grid of 5 ft squares. The engine draws that plan as a picture,
 # hands it to the painter to restyle where it stands, and gives the painting back to Claude to check against
-# the plan. Further rounds correct it, and finish_map cuts it to the plan and rules exact squares over it.
+# the plan. Further rounds correct it, enlarge_map repaints a small painting at full size once it is right,
+# and finish_map cuts it to the plan and rules exact squares over it.
 MAP_DIR = os.path.join(DATA_DIR, "maps")   # records and finished sheets; only paintings count toward the day's limit
 _RATIOS = {"1:1": 1.0, "5:4": 1.25, "4:3": 4 / 3, "3:2": 1.5, "16:9": 16 / 9, "21:9": 21 / 9,
            "4:5": 0.8, "3:4": 0.75, "2:3": 2 / 3, "9:16": 9 / 16}
@@ -2792,6 +2794,25 @@ def _map_fix_prompt(p: dict, fix: str, scene: str = "") -> str:
             + _MAP_NEVER)
 
 
+def _map_enlarge_prompt(scene: str = "") -> str:
+    """What to ask the painter for when a small painting that is right is to be painted again at full size:
+    the same picture, thing for thing, and nothing but finer brushwork added. The painting goes first and
+    the floor plan second. The painter has dropped faint marks on the ground and laid a new surface on a
+    road when it was not told to keep them, so both are named."""
+    return ("Two pictures are attached. The first is a finished hand-painted battle map for a tabletop "
+            "roleplaying game, seen from directly overhead. The second is its floor plan and only shows where "
+            "things are: where the two differ, the first picture is right. Paint the first picture again, "
+            "larger and in much finer detail. It must remain the same map: every wall, floor, door, stair, "
+            "piece of furniture, object, plant, rock, path and stretch of water stays exactly where it is in "
+            "the first picture, at the same size and shape and in the same colours, and so does every mark on "
+            "the ground: stains, scorch marks, cracks, rugs, tracks and shadows. Each surface stays the "
+            "surface it is. The whole keeps the same hand-painted style, the same light and the same view from "
+            "directly overhead. Add only finer brushwork: the grain of wood, the joints between stones, the "
+            "weave of cloth, single leaves, ripples. Add nothing new, move nothing and remove nothing. "
+            + (f"The place: {' '.join(str(scene).split())[:300]}. " if str(scene).strip() else "")
+            + _MAP_NEVER)
+
+
 def _fence(p: dict, only: Any = None, redo: Any = None) -> list[list[float]]:
     """The patches of a map that a correcting round may change, each as left, top, right, bottom in squares:
     the [x, y, w, h] rects given in `only`, and for each shape numbered in `redo` its own box with half a
@@ -2937,6 +2958,39 @@ def _map_part(rec: dict, im, crop: list | None = None):
     return part, (x0, y0, x1, y1)
 
 
+def _map_changes(rec: dict, before, after) -> dict:
+    """Where one painting of a map differs from another painting of it, to the half square: the places,
+    strongest first, each as left, top, right, bottom in squares, how many there are, and the share of the map
+    that differs at all. Finer brushwork does not count: each half square is compared by its average colour,
+    and has to differ by far more than the two paintings differ everywhere."""
+    from PIL import Image
+    p = rec["plan"]
+    w, h = p["width"] * 2, p["height"] * 2
+    a = _map_part(rec, before)[0].resize((w, h), Image.BOX).load()
+    b = _map_part(rec, after)[0].resize((w, h), Image.BOX).load()
+    far = {(x, y): sum(abs(i - j) for i, j in zip(a[x, y], b[x, y])) / 3 for y in range(h) for x in range(w)}
+    usual = sorted(far.values())[len(far) // 2]
+    bar = min(60.0, max(28.0, 6 * usual))                          # well clear of what repainting does to a colour
+    hot = {k for k, v in far.items() if v >= bar}
+    places, left = [], set(hot)
+    while left:                                                    # half squares that touch are one place
+        cells, stack = [], [left.pop()]
+        while stack:
+            cx, cy = stack.pop()
+            cells.append((cx, cy))
+            for n in [(cx + i, cy + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]:
+                if n in left:
+                    left.discard(n)
+                    stack.append(n)
+        if len(cells) < 3 and max(far[k] for k in cells) < 2.5 * bar:   # a flicker in the corner of one square
+            continue
+        places.append((sum(far[k] for k in cells),
+                       [min(x for x, _ in cells) / 2, min(y for _, y in cells) / 2,
+                        (max(x for x, _ in cells) + 1) / 2, (max(y for _, y in cells) + 1) / 2]))
+    places.sort(reverse=True)
+    return {"places": [box for _, box in places[:8]], "count": len(places), "share": len(hot) / len(far)}
+
+
 def _map_look(rec: dict, data: bytes, width: int = 1024, grid: bool = True, outlines: bool = True,
               crop: list | None = None) -> bytes:
     """A painting made ready for Claude to check: the plan's part of it (or a few squares of that), with the
@@ -2980,6 +3034,9 @@ def _map_look(rec: dict, data: bytes, width: int = 1024, grid: bool = True, outl
                 d.text((m / 2, at(x0, gy + 0.5)[1]), str(gy + 1), fill=(235, 232, 225, 255), font=font, anchor="mm")
     for box in rec.get("fenced") or []:                           # what a fenced round was allowed to change
         d.rectangle([*at(box[0], box[1]), *at(box[2], box[3])], outline=(255, 220, 40, 255), width=2)
+    for box in rec.get("changed") or []:                          # where an enlargement left its smaller painting
+        d.rectangle([*at(box[0] - 0.5, box[1] - 0.5), *at(box[2] + 0.5, box[3] + 0.5)],
+                    outline=(255, 120, 30, 255), width=3)
     if outlines:
         for s in p["shapes"]:
             if s["kind"] == "void" or (s["kind"] == "floor" and not s.get("walled")):
@@ -3134,6 +3191,100 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     if drift > 0.02:
         out["warning"] = (f"The painting came back {painted[0]} by {painted[1]}, not the shape that was asked "
                           f"for ({canvas['ratio']}), so the outlines may sit a little off the paint.")
+    if out["pixels_to_a_square"] < 60 and max(painted) < 4000:
+        out["next"] += (f" A square of this painting is only {int(out['pixels_to_a_square'])} pixels: once it is "
+                        "right, enlarge_map paints the same map again at 4K before it is finished.")
+    return out, [_small(data), _map_look(rec, data)]
+
+
+def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: str = "",
+                prompt: str = "") -> tuple[dict, list[bytes]]:
+    """Paint a table map again at full size once its small painting is right: the same picture, thing for
+    thing, with nothing but finer brushwork added. A big plan is laid out and corrected small, where a
+    painting costs about half as much and the painter keeps closer to the plan, and enlarged once at the end.
+    `plan` replaces the map's plan with one of the same size, for a plan brought into line with what was
+    painted. Returns what was done, where the larger painting differs from the smaller one, and pictures for
+    Claude to look at: the painting as it came, then its proof with those places boxed."""
+    import io
+    from PIL import Image
+    earlier = _map_rec(name)
+    was = os.path.join(ART_DIR, earlier["name"])
+    if not os.path.exists(was):
+        raise GameError(f"The painting {earlier['name']} is no longer on the engine, so it cannot be enlarged.")
+    size = str(size).strip().upper() or "4K"
+    if size not in ("2K", "4K"):
+        raise GameError("size is 2K or 4K: the size to enlarge the painting to.")
+    base = Image.open(was).convert("RGB")
+    if max(base.size) >= {"2K": 2000, "4K": 4000}[size]:
+        raise GameError(f"That painting is already {base.size[0]} by {base.size[1]}, so there is nothing to "
+                        f"enlarge at {size}. finish_map makes the files for the table.")
+    p = earlier["plan"]
+    if plan is not None:
+        p = _plan_check(plan)
+        if (p["width"], p["height"]) != (earlier["plan"]["width"], earlier["plan"]["height"]):
+            raise GameError("An enlargement keeps the map's layout: give a plan of the same width and height, "
+                            "or none.")
+    picture, canvas = _plan_picture(p)
+    ask = str(prompt).strip() or _map_enlarge_prompt(earlier.get("scene", ""))
+    made, limit = _painted_today()
+    if made >= limit:
+        raise GameError(f"The engine has painted {made} pictures in the last day, which is its limit "
+                        f"(GEMINI_DAILY_IMAGES).")
+    began = time.time()
+    data, kind, used = _gemini_image(ask, canvas["ratio"], picture, model, size=size,
+                                     before=((_small(_jpeg(base, 95), 2048), "image/jpeg"),), patience=150, tries=2)
+    try:
+        came = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:
+        raise GameError("The painter answered with something that is not a picture. Nothing was kept.")
+    painted = list(came.size)
+    new = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
+    os.makedirs(ART_DIR, exist_ok=True)
+    with open(os.path.join(ART_DIR, new), "wb") as f:
+        f.write(data)
+    rec = {"name": new, "title": earlier["title"], "plan": p, "canvas": canvas, "asked": ask,
+           "scene": earlier.get("scene", ""), "style": earlier.get("style", ""), "model": used, "size": painted,
+           "made": int(time.time()), "of": earlier["name"], "fix": "", "fenced": [], "enlarged": True}
+    seen = _map_changes(rec, base, came)
+    rec["changed"] = seen["places"]
+    _map_keep(rec)
+    w, h = p["width"], p["height"]
+    changed = []
+    for x0, y0, x1, y1 in seen["places"]:                          # each with half a square round it, to look at or to fence
+        left, top = max(0.0, x0 - 0.5), max(0.0, y0 - 0.5)
+        changed.append({"squares": _label(int(x0), int(y0)) + "-" + _label(min(w - 1, int(x1 - 0.01)), min(h - 1, int(y1 - 0.01))),
+                        "only": [left, top, min(float(w), x1 + 0.5) - left, min(float(h), y1 + 0.5) - top]})
+    out = {"title": rec["title"], "squares": [w, h], "picture_shape": canvas["ratio"], "painted": True, "name": new,
+           "link": f"{_public_base()}/art/{new}", "enlarges": earlier["name"], "model": used,
+           "seconds": round(time.time() - began, 1), "painted_size": painted, "was_size": list(base.size),
+           "pixels_to_a_square": round(min(painted[0] / canvas["cw"], painted[1] / canvas["ch"]), 1),
+           "painted_in_the_last_day": made + 1, "daily_limit": limit, "changed": changed}
+    if changed:
+        more = f" ({seen['count']} in all; the strongest are listed)" if seen["count"] > len(changed) else ""
+        out["next"] = (f"Finer brushwork was asked for and nothing else, but the larger painting differs from "
+                       f"the smaller one in {len(changed)} place{'s' if len(changed) != 1 else ''}{more}: `changed`, "
+                       "boxed in orange on the second picture. Look at each in both paintings with map_proof "
+                       "(crop: its `only`). A thing or a mark that has gone, moved or turned into something else "
+                       "is put back with a fenced round of paint_map on this painting (only: its `only`), if it "
+                       "is a surface or one big thing; a change that does no harm can stay. Then finish_map makes "
+                       "the files for the table.")
+    else:
+        out["next"] = ("The larger painting differs from the smaller one nowhere beyond finer brushwork. Two "
+                       "pictures follow: the painting as it came, then its proof. Look it over once, then "
+                       "finish_map makes the files for the table.")
+    warnings = []
+    if max(painted) < 1.5 * max(base.size):
+        warnings.append(f"The painter answered at {painted[0]} by {painted[1]}, hardly larger than the "
+                        f"{base.size[0]} by {base.size[1]} it was given.")
+    if seen["share"] > 0.08:
+        warnings.append(f"The two paintings differ over {round(100 * seen['share'])}% of the map, which is far "
+                        "more than finer brushwork: the painter may have drawn the map afresh. Compare them "
+                        "whole before going on, and enlarge the smaller painting again if so.")
+    if abs(painted[0] / painted[1] - canvas["cw"] / canvas["ch"]) / (canvas["cw"] / canvas["ch"]) > 0.02:
+        warnings.append(f"The painting came back {painted[0]} by {painted[1]}, not the shape that was asked for "
+                        f"({canvas['ratio']}), so the outlines may sit a little off the paint.")
+    if warnings:
+        out["warning"] = " ".join(warnings)
     return out, [_small(data), _map_look(rec, data)]
 
 
@@ -3152,7 +3303,8 @@ def map_proof(name: str = "", crop: list | None = None, grid: bool = True, outli
                             r = json.load(fh)
                         kept.append({"title": r["title"], "name": r["name"], "squares": [r["plan"]["width"], r["plan"]["height"]],
                                      "made": time.strftime("%Y-%m-%d %H:%M", time.gmtime(r["made"])),
-                                     **({"corrects": r["of"]} if r.get("of") else {}),
+                                     **({("enlarges" if r.get("enlarged") else "corrects"): r["of"]}
+                                        if r.get("of") else {}),
                                      **({"finished": True} if r.get("sheets") else {})})
                     except Exception:
                         continue
@@ -3164,13 +3316,21 @@ def map_proof(name: str = "", crop: list | None = None, grid: bool = True, outli
         raise GameError(f"The painting {rec['name']} is no longer on the engine.")
     with open(path, "rb") as f:
         data = f.read()
+    look = _map_look(rec, data, width, grid, outlines, crop)
     legend = _plan_legend(rec["plan"])
+    if crop:                                                       # a closer look lists only what lies in it
+        x0, y0, cw, ch = (float(v) for v in crop)
+        x1, y1 = x0 + cw, y0 + ch
+        boxes = {s["n"]: _shape_box(s) for s in rec["plan"]["shapes"]}
+        legend = [e for e in legend if boxes[e["n"]][0] < x1 and boxes[e["n"]][2] > x0
+                  and boxes[e["n"]][1] < y1 and boxes[e["n"]][3] > y0]
     return ({"title": rec["title"], "name": rec["name"], "link": f"{_public_base()}/art/{rec['name']}",
              "squares": [rec["plan"]["width"], rec["plan"]["height"]], "painted_size": rec.get("size"),
              "shapes": [f"{e['n']}. {e['name']} ({e['squares']})" for e in legend],
-             **({"corrects": rec["of"], "fix": rec["fix"]} if rec.get("of") else {}),
+             **({"enlarges": rec["of"]} if rec.get("enlarged") else
+                {"corrects": rec["of"], "fix": rec["fix"]} if rec.get("of") else {}),
              **({"cropped_to": crop} if crop else {})},
-            [_map_look(rec, data, width, grid, outlines, crop)])
+            [look])
 
 
 def finish_map(name: str, px_per_square: int = 0) -> tuple[dict, list[bytes]]:
@@ -4281,7 +4441,7 @@ MISSING_TOOL = ("Claude can take a day to notice tools added to this engine. If 
                 "instructions is not in your tool list, reach it through open_sealed with the key "
                 "'call: <tool name> <arguments as JSON>', for example: call: encounter_check "
                 '{"enemies": ["Raider", "Raider"]}. The campaign is filled in for you. The table-map tools '
-                "(paint_map, map_proof, finish_map) take no campaign: give any name for it.")
+                "(paint_map, enlarge_map, map_proof, finish_map) take no campaign: give any name for it.")
 
 
 def _call_by_name(campaign: str, text: str) -> dict:
@@ -4292,7 +4452,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
         rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
-        illustrate, art_view, paint_map, map_proof, finish_map)}
+        illustrate, art_view, paint_map, enlarge_map, map_proof, finish_map)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
@@ -4312,7 +4472,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         out = fn(**args)
     except TypeError as ex:
         raise GameError(f"Wrong arguments for {m.group(1)}: {ex}. It takes: {', '.join(params)}.")
-    if fn in (paint_map, map_proof, finish_map):           # these answer with facts and pictures for Claude to
+    if fn in (paint_map, enlarge_map, map_proof, finish_map):   # these answer with facts and pictures for Claude to
         facts, pictures = out                              # look at: the server hands the pictures on as pictures
         out = dict(facts, _pictures=pictures)
     if fn is illustrate:                                   # the card belongs to the tool itself, not to this route

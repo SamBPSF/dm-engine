@@ -45,7 +45,10 @@ as a floor plan (rooms, walls, doors and things on a grid of 5 ft squares) and `
 Gemini to restyle where it stands. The painting comes back to Claude with the plan's squares and shapes drawn
 over it, so that anything painted off its place shows. `paint_map` again with `of` corrects it inside a
 fence: the patches named (`redo` for shapes, `only` for squares) are put back to the plan and repainted, and
-nothing outside them can change. `finish_map` makes the files: the map cut to its squares, every square the
+nothing outside them can change. A big map is laid out and corrected small (2K, the default), where a
+painting costs about half as much and the painter keeps closer to the plan; `enlarge_map` then paints it
+once more at 4K, the same map thing for thing, and lists the places where the larger painting differs from
+the smaller by more than brushwork. `finish_map` makes the files: the map cut to its squares, every square the
 same whole number of pixels, once clean for a virtual tabletop and once with the grid ruled. These need
 `GEMINI_API_KEY`, and count toward `GEMINI_DAILY_IMAGES` like every other painting.
 

@@ -289,27 +289,37 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     whatever stands in the place). Optional: note (a few words for the painter), colour "#rrggbb", each:
     true (a rect holding several of a thing, one to a square), smooth: true (curves a poly or a line: a
     pond from six points, a winding path from four), steps: "east" (a rect that is one straight flight of
-    stairs, with the way it goes DOWN; it is drawn as treads, so the painter does not invent a staircase). Name each shape for what it is and is made of ("Oak
-    table", "Stone pillar", "Dirt path"): the name colours it on the plan and tells the painter what to
-    paint. Four or more things of one name (the trees of a wood) are told to the painter in one line.
+    stairs, with the way it goes DOWN; it is drawn as treads, so the painter does not invent a staircase).
+    Name each shape for what it is and is made of ("Oak table", "Stone pillar", "Dirt path"): the name
+    colours it on the plan and tells the painter what to paint. Every kind of surface must stand clearly
+    apart on the plan: given several near-alike colours (sand, pale stone and tan roofs, say) the painter
+    cannot tell the shapes apart and draws a layout of its own. Build an unusual object from a few shapes
+    in their own colours (a frame, a lens, four lamps) rather than one block with a long note.
+    Four or more things of one name (the trees of a wood) are told to the painter in one line.
     Draw everything at its true size. The layers are fixed (floors, walls, doors, things), and within one
     the order is yours. A plan in one of the painter's picture shapes wastes nothing: 1:1, 5:4, 4:3, 3:2,
     16:9 or 21:9, or those turned upright (21x14, 24x16, 30x20, 20x15, 32x18, 20x20).
     scene: the place, its state, the hour and the light, in a line or two. style: the look of the painting,
     to keep one campaign's maps alike; empty gives a hand-painted, published-adventure look. notes: anything
-    more for the painter.
+    more for the painter, to 600 characters. In all of these and in the names, say nothing of height or of
+    the sides of things (a cliff face, walls thirty feet high, a towering machine): the painter then draws
+    the place at an angle and leaves the plan.
     plan_only=true draws the plan and shows it to you without painting: check a layout that way first.
     To correct a painting, call again with `of` (its name) and FENCE the round: redo: [shape numbers] and/or
     only: [[x, y, w, h], ...] in squares. Each fenced patch (a shape's box with half a square round it, or
     your rect) is put back to the plan's flat colours, the painter repaints it to match, and only those
-    patches are taken from what it returns: the rest of the map cannot change. Make a patch big enough to
-    cover the whole mistake (an invented platform, the overflow of something painted too large). `fix` adds
-    a plain line on what was wrong; reset=false keeps the patch's paint as the starting point, for a change
-    of look and not of layout. plan_only=true with a fence shows you the painting with its patches reset,
-    unpainted. An unfenced round (`of` and `fix` alone) lets the painter change anything, and it has
-    deleted things it was not asked about: use it only for a change to the whole picture. Each painting
-    costs about what a map_art does and takes up to a minute. size: 2K (the default), 1K or 4K. Leave model and prompt empty
-    (prompt replaces the engine's whole request to the painter, for trying other wording).
+    patches are taken from what it returns: the rest of the map cannot change. Fence one or two patches a
+    round. A patch suits a surface (a floor, bare ground, a mark on it) or one big thing that fills it: the
+    painter enlarges whatever it paints to fill its patch, so small furniture, or anything that must keep
+    its size, is put right by changing the plan and painting the map again. `fix` says in plain words what
+    each patch holds; reset=false keeps the patch's paint as the starting point, for a change of look and
+    not of layout. plan_only=true with a fence shows you the painting with its patches reset, unpainted. An
+    unfenced round (`of` and `fix` alone) lets the painter change anything, and it has deleted things it
+    was not asked about: use it only for a change to the whole picture. Each painting takes up to a minute.
+    size: 2K (the default), 1K or 4K. Lay a map out and correct it at 2K, which costs about half of 4K and
+    keeps a big plan better; when it is right and its squares are under about 60 pixels, enlarge_map paints
+    it again at 4K. Leave model and prompt empty (prompt replaces the engine's whole request to the
+    painter, for trying other wording).
     You get facts, then pictures only you can see: the painting as it came, then the plan's part of it
     with the squares ruled and lettered and your shapes outlined and numbered over the paint. The DM sees
     nothing until you give them a link."""
@@ -318,13 +328,33 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
 
 
 @mcp.tool()
+def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: str = "",
+                prompt: str = "") -> list[str | Picture]:
+    """NOT FOR PLAY. Paint a paint_map painting again at full size once the small one is right: the same
+    map, thing for thing, with only finer brushwork added. This is the last painting of a big map: lay it
+    out and correct it at 2K, enlarge it once, then finish_map. A map whose squares are already 60 pixels or
+    more at 2K needs no enlarging.
+    name: the small painting's name, or its link. size: 4K (the default), or 2K for a 1K painting. plan: only
+    if the painter put things elsewhere than your plan had them and you accepted that: the plan brought
+    into line with the painting, the same width and height, so that the painter is not shown two layouts.
+    Leave model and prompt empty.
+    The painter does not copy: it paints the picture anew, and it has dropped faint marks on the ground and
+    laid a new surface on a road. So the engine compares the two paintings square by square and returns
+    `changed`: the places where they differ by more than brushwork, strongest first, each with its squares
+    and an `only` ([x, y, w, h]) to pass to map_proof as `crop`, for this painting and for the small one, or
+    to a fenced round of paint_map on this painting. An empty `changed` means nothing was found. You get
+    the facts, the larger painting as it came, and its proof with those places boxed in orange."""
+    return _show(engine.enlarge_map, name, size, plan, model, prompt)
+
+
+@mcp.tool()
 def map_proof(name: str = "", crop: list[float] | None = None, grid: bool = True, outlines: bool = True,
               width: int = 1024) -> list[str | Picture]:
     """NOT FOR PLAY. Look again at a table map painted with paint_map, without painting anything: the plan's
     part of the painting with the squares ruled and lettered and the plan's shapes outlined and numbered.
-    name: the painting's name, or its link. crop: [x, y, w, h] in squares, to see a few squares larger.
-    grid=false and outlines=false show the paint alone. With no name, lists the table maps kept on the
-    engine, newest first."""
+    name: the painting's name, or its link. crop: [x, y, w, h] in squares, to see a few squares larger; the
+    shapes listed are then only those in it. grid=false and outlines=false show the paint alone. With no
+    name, lists the table maps kept on the engine, newest first."""
     return _show(engine.map_proof, name, crop, grid, outlines, width)
 
 

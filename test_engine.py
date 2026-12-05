@@ -1676,7 +1676,7 @@ assert by_name["painted"] is False and len(by_name["_pictures"]) == 1 and by_nam
 by_name = g.open_sealed("x", f'call: map_proof {{"name": "{second}", "crop": [1, 1, 4, 4]}}')
 assert by_name["cropped_to"] == [1, 1, 4, 4] and len(by_name["_pictures"]) == 1 and g.open_sealed("x", "call: map_proof {}")["count"] == 5
 assert g.open_sealed("x", f'call: finish_map {{"name": "{second}", "px_per_square": 50}}')["size"] == [600, 400]
-assert "paint_map, map_proof, finish_map" in g.MISSING_TOOL
+assert "paint_map, enlarge_map, map_proof, finish_map" in g.MISSING_TOOL
 os.environ["GEMINI_DAILY_IMAGES"] = str(g._painted_today()[0])                        # the day's limit holds for table maps too
 try:
     g.paint_map("One too many", crypt)
@@ -1684,7 +1684,93 @@ try:
 except g.GameError as ex:
     assert "limit" in str(ex)
 assert g.paint_map("One too many", crypt, plan_only=True)[0]["painted"] is False      # but a plan can still be drawn
+try:
+    g.enlarge_map(first)
+    raise AssertionError("a map was enlarged past the day's limit")
+except g.GameError as ex:
+    assert "limit" in str(ex)
 os.environ.pop("GEMINI_DAILY_IMAGES")
+# enlarging: a big map is laid out small and painted again at full size once it is right. The painter is handed
+# the small painting, then the plan, and asked for the same map thing for thing. It does not copy, so the engine
+# says where the larger painting has left the smaller. This stand-in paints what it is handed, four times the
+# size, and whitewashes whatever squares it is told to "forget".
+from PIL import ImageDraw  # noqa: E402
+forgets = []
+
+
+def larger(prompt, aspect, plan=b"", model="", **more):
+    asked.append((prompt, aspect, plan, more))
+    im = Image.open(io.BytesIO(more["before"][0][0])).convert("RGB").resize((5056, 3392), Image.LANCZOS)
+    for x0, y0, x1, y1, ink in forgets:
+        ImageDraw.Draw(im).rectangle([x0 * 5056 / 12, y0 * 3392 / 8, x1 * 5056 / 12 - 1, y1 * 3392 / 8 - 1], fill=ink)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=90)
+    return out.getvalue(), "image/jpeg", "stand-in"
+
+
+g._gemini_image = larger
+had = g._painted_today()[0]
+big, pictures = g.enlarge_map(f"https://engine.test/art/{first}")
+words, shape, sent, more = asked[-1]
+assert big["enlarges"] == first and big["title"] == "Crypt" and big["name"].endswith(".jpg") and big["painted"]
+assert big["painted_size"] == [5056, 3392] and big["was_size"] == [2528, 1696] and big["pixels_to_a_square"] == 421.3
+assert big["changed"] == [] and "nowhere beyond finer brushwork" in big["next"] and "warning" not in big
+assert words.startswith("Two pictures are attached.") and "where the two differ, the first picture is right" in words
+assert "Add nothing new, move nothing and remove nothing." in words and "scorch marks" in words
+assert "The place: a damp crypt by torchlight." in words and words.endswith(g._MAP_NEVER)
+assert shape == "3:2" and sent == plan_png and more["size"] == "4K" and more["patience"] == 150 and more["tries"] == 2
+assert len(more["before"]) == 1 and Image.open(io.BytesIO(more["before"][0][0])).size == (2048, 1374)
+assert len(pictures) == 2 and all(Image.open(io.BytesIO(b)).format == "JPEG" for b in pictures)
+kept_big = g._map_rec(big["name"])
+assert kept_big["enlarged"] is True and kept_big["of"] == first and kept_big["changed"] == [] and kept_big["plan"] == checked
+assert g._painted_today()[0] == had + 1
+assert {m["name"]: m.get("enlarges") for m in g.map_proof()[0]["maps"]}[big["name"]] == first
+assert g.map_proof(big["name"])[0]["enlarges"] == first and "fix" not in g.map_proof(big["name"])[0]
+forgets.append((8, 2, 10, 4, (250, 250, 250)))                                        # the stools are gone from the larger painting
+lost, pictures = g.enlarge_map(first)
+assert lost["changed"] == [{"squares": "I3-J4", "only": [7.5, 1.5, 3.0, 3.0]}], lost["changed"]
+assert "differs from the smaller one in 1 place:" in lost["next"] and "boxed in orange" in lost["next"] and "warning" not in lost
+assert g._map_rec(lost["name"])["changed"] == [[8.0, 2.0, 10.0, 4.0]]
+proof = Image.open(io.BytesIO(pictures[1])).convert("RGB")                            # the place is boxed on the proof
+edge = proof.getpixel((20 + int(7.5 * 1024 / 12), 20 + int(3 * 1024 / 12)))
+assert edge[0] > 200 and 80 < edge[1] < 170 and edge[2] < 90, edge
+forgets.append((4, 4, 4.5, 4.5, tuple(v + 45 for v in floor)))                        # half a square a shade paler is let pass
+assert g.enlarge_map(first)[0]["changed"] == lost["changed"]
+forgets[-1] = (4, 4, 4.5, 4.5, (250, 250, 250))                                       # but not half a square that has gone
+assert [c["squares"] for c in g.enlarge_map(first)[0]["changed"]] == ["I3-J4", "E5-E5"]
+forgets.clear()
+moved = dict(crypt, shapes=[dict(s, rect=[3, 2, 1, 2]) if s["name"] == "Stone coffin" else s for s in crypt["shapes"]])
+relaid, _ = g.enlarge_map(first, plan=moved)                                          # the plan brought into line with the painting
+assert [s["at"] for s in g._map_rec(relaid["name"])["plan"]["shapes"] if s["name"] == "Stone coffin"] == [[3, 2, 1, 2]]
+assert asked[-1][2] == g._plan_picture(g._plan_check(moved))[0] != plan_png
+for wrong, why in (({"name": big["name"]}, "nothing to enlarge at 4K"), ({"name": first, "size": "8K"}, "size is 2K or 4K"),
+                   ({"name": first, "size": "2K"}, "nothing to enlarge at 2K"), ({"name": "0" * 32 + ".png"}, "No table map is kept"),
+                   ({"name": first, "plan": dict(crypt, width=14)}, "same width and height")):
+    try:
+        g.enlarge_map(**wrong)
+        raise AssertionError(f"enlarge_map took {wrong}")
+    except g.GameError as ex:
+        assert why in str(ex), ex
+g._gemini_image = magenta                                                             # a painter that draws something else, and small
+odd, _ = g.enlarge_map(first)
+assert "hardly larger" in odd["warning"] and "may have drawn the map afresh" in odd["warning"] and len(odd["changed"]) == 1
+assert odd["changed"][0]["only"] == [0.0, 0.0, 12.0, 8.0]
+g._gemini_image = larger
+by_name = g.open_sealed("x", f'call: enlarge_map {{"name": "{first}"}}')
+assert by_name["enlarges"] == first and len(by_name["_pictures"]) == 2 and by_name["changed"] == []
+same = Image.open(os.path.join(g.ART_DIR, first)).convert("RGB")
+assert g._map_changes(g._map_rec(first), same, same) == {"places": [], "count": 0, "share": 0.0}
+# a painting whose squares are small says that it can be enlarged; one whose squares are large does not
+g._gemini_image = stand_in
+wide = {"width": 60, "height": 40, "ground": "grass", "shapes": [{"name": "Old oak tree", "circle": [30, 20, 3]}]}
+assert "A square of this painting is only 42 pixels" in g.paint_map("Meadow", wide)[0]["next"]
+assert "enlarge_map" not in g.paint_map("Crypt", crypt)[0]["next"]
+# a closer look lists only the shapes that lie in it, and the columns of a wide map are lettered as a spreadsheet's
+near = g.map_proof(second, crop=[1, 1, 4, 4])[0]["shapes"]
+assert "5. Stone coffin (C3-C4)" in near and not any("Wooden stools" in s or "Inner wall" in s for s in near)
+assert len(g.map_proof(second)[0]["shapes"]) == 9
+assert [g._col(x) for x in (0, 25, 26, 51, 52, 77, 78, 99)] == ["A", "Z", "AA", "AZ", "BA", "BZ", "CA", "CV"]
+assert g._label(83, 55) == "CF56"
 # the request itself: an earlier painting first, then the plan, then the words; a larger picture asked for by size;
 # and the finished picture taken, not a sketch the painter made on the way
 import base64  # noqa: E402
