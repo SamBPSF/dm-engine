@@ -4113,7 +4113,8 @@ def seal(campaign: str, key: str, content: str, tags: list[str] | None = None) -
 MISSING_TOOL = ("Claude can take a day to notice tools added to this engine. If a tool named in these "
                 "instructions is not in your tool list, reach it through open_sealed with the key "
                 "'call: <tool name> <arguments as JSON>', for example: call: encounter_check "
-                '{"enemies": ["Raider", "Raider"]}. The campaign is filled in for you.')
+                '{"enemies": ["Raider", "Raider"]}. The campaign is filled in for you. The table-map tools '
+                "(paint_map, map_proof, finish_map) take no campaign: give any name for it.")
 
 
 def _call_by_name(campaign: str, text: str) -> dict:
@@ -4124,7 +4125,7 @@ def _call_by_name(campaign: str, text: str) -> dict:
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
         rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
-        illustrate, art_view)}
+        illustrate, art_view, paint_map, map_proof, finish_map)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
@@ -4144,6 +4145,9 @@ def _call_by_name(campaign: str, text: str) -> dict:
         out = fn(**args)
     except TypeError as ex:
         raise GameError(f"Wrong arguments for {m.group(1)}: {ex}. It takes: {', '.join(params)}.")
+    if fn in (paint_map, map_proof, finish_map):           # these answer with facts and pictures for Claude to
+        facts, pictures = out                              # look at: the server hands the pictures on as pictures
+        out = dict(facts, _pictures=pictures)
     if fn is illustrate:                                   # the card belongs to the tool itself, not to this route
         out["how_to_show"] = ("Reached this way, the picture is not put on the player's screen: give the "
                               "player `link` to open, on a line of its own.")

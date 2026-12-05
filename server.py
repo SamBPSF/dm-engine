@@ -22,6 +22,7 @@ from mcp.server.mcpserver import Image as Picture
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server import CacheHint
+from mcp.types import CallToolResult, TextContent
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
@@ -699,7 +700,14 @@ def tick_clock(campaign: str, name: str, segments: int = 1, reason: str = "") ->
 @mcp.tool()
 def open_sealed(campaign: str, key: str) -> dict:
     """Read one sealed campaign entry when the current scene needs it. Never reveal its text to the player."""
-    return _run(engine.open_sealed, campaign, key)
+    out = _run(engine.open_sealed, campaign, key)
+    pictures = out.pop("_pictures", None)
+    if not pictures:
+        return out
+    # A table-map tool reached by name ('call: paint_map {...}') answers with pictures for Claude to look at:
+    # they ride beside the facts as pictures, which a plain answer could not carry.
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))]
+                          + [Picture(data=p, format="jpeg").to_image_content() for p in pictures])
 
 
 @mcp.tool()

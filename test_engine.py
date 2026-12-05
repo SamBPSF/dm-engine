@@ -1597,6 +1597,14 @@ assert not any(os.path.exists(f) for f in old_files) and "enlarged" in g.finish_
 facts, _ = g.paint_map("Clearing", {"width": 20, "height": 14, "ground": "grass", "shapes": [{"name": "Old oak tree", "circle": [10, 7, 2]}]})
 assert facts["picture_shape"] == "3:2" and "0.5 squares to spare" in facts["margin"]
 assert g.finish_map(facts["name"], px_per_square=50)[0]["size"] == [1000, 700]
+# a chat whose tool list is a day behind reaches the same tools by name, and the pictures come with the facts
+import json  # noqa: E402
+by_name = g.open_sealed("no campaign at all", "call: paint_map " + json.dumps({"title": "Crypt", "plan": crypt, "plan_only": True}))
+assert by_name["painted"] is False and len(by_name["_pictures"]) == 1 and by_name["_pictures"][0][:2] == b"\xff\xd8"
+by_name = g.open_sealed("x", f'call: map_proof {{"name": "{second}", "crop": [1, 1, 4, 4]}}')
+assert by_name["cropped_to"] == [1, 1, 4, 4] and len(by_name["_pictures"]) == 1 and g.open_sealed("x", "call: map_proof {}")["count"] == 3
+assert g.open_sealed("x", f'call: finish_map {{"name": "{second}", "px_per_square": 50}}')["size"] == [600, 400]
+assert "paint_map, map_proof, finish_map" in g.MISSING_TOOL
 os.environ["GEMINI_DAILY_IMAGES"] = str(g._painted_today()[0])                        # the day's limit holds for table maps too
 try:
     g.paint_map("One too many", crypt)
