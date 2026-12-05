@@ -48,9 +48,11 @@ fence: the patches named (`redo` for shapes, `only` for squares) are put back to
 nothing outside them can change. A big map is laid out and corrected small (2K, the default), where a
 painting costs about half as much and the painter keeps closer to the plan; `enlarge_map` then paints it
 once more at 4K, the same map thing for thing, and lists the places where the larger painting differs from
-the smaller by more than brushwork. `finish_map` makes the files: the map cut to its squares, every square the
-same whole number of pixels, once clean for a virtual tabletop and once with the grid ruled. These need
-`GEMINI_API_KEY`, and count toward `GEMINI_DAILY_IMAGES` like every other painting.
+the smaller by more than brushwork. The painter does not copy, so what it lost is put back from the smaller
+painting: `paint_map` with `take` fills fenced patches with another painting's own paint, which costs
+nothing. `finish_map` makes the files: the map cut to its squares, every square the same whole number of
+pixels, once clean for a virtual tabletop and once with the grid ruled. These need `GEMINI_API_KEY`, and
+each painting counts toward `GEMINI_DAILY_IMAGES` like every other.
 
 ## Characters
 

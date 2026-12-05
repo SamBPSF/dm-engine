@@ -2794,23 +2794,24 @@ def _map_fix_prompt(p: dict, fix: str, scene: str = "") -> str:
             + _MAP_NEVER)
 
 
-def _map_enlarge_prompt(scene: str = "") -> str:
+def _map_enlarge_prompt() -> str:
     """What to ask the painter for when a small painting that is right is to be painted again at full size:
-    the same picture, thing for thing, and nothing but finer brushwork added. The painting goes first and
-    the floor plan second. The painter has dropped faint marks on the ground and laid a new surface on a
-    road when it was not told to keep them, so both are named."""
+    the same picture, thing for thing, only sharper. The painting goes first and the floor plan second.
+    The painter does not copy. Told only to change nothing, it dropped scorch marks from a roof and laid a
+    new surface on a road; given a list of the fine detail it might add (the grain of wood among it), it
+    kept the scorch marks but put out a fire, floored the fire bowl with planks and added steam. So what
+    it loses most easily is named, nothing that it might add is, and the place is not described again."""
     return ("Two pictures are attached. The first is a finished hand-painted battle map for a tabletop "
             "roleplaying game, seen from directly overhead. The second is its floor plan and only shows where "
-            "things are: where the two differ, the first picture is right. Paint the first picture again, "
-            "larger and in much finer detail. It must remain the same map: every wall, floor, door, stair, "
-            "piece of furniture, object, plant, rock, path and stretch of water stays exactly where it is in "
-            "the first picture, at the same size and shape and in the same colours, and so does every mark on "
-            "the ground: stains, scorch marks, cracks, rugs, tracks and shadows. Each surface stays the "
-            "surface it is. The whole keeps the same hand-painted style, the same light and the same view from "
-            "directly overhead. Add only finer brushwork: the grain of wood, the joints between stones, the "
-            "weave of cloth, single leaves, ripples. Add nothing new, move nothing and remove nothing. "
-            + (f"The place: {' '.join(str(scene).split())[:300]}. " if str(scene).strip() else "")
-            + _MAP_NEVER)
+            "things are: where the two differ, the first picture is right. Paint the first picture again at a "
+            "larger size: the same painting, only sharper. Every wall, floor, door, stair, piece of furniture, "
+            "object, plant, rock, path and stretch of water stays exactly where it is in the first picture, at "
+            "the same size and shape, in the same colours and made of the same material. So does every fire, "
+            "flame and glow, burning as it burns there. So does every mark on the ground: stains, scorch "
+            "marks, cracks, rugs, tracks and shadows. Each surface stays the surface it is. The whole keeps "
+            "the same hand-painted style, the same light and the same view from directly overhead. The only "
+            "new paint is finer brushwork on what is already there. Add nothing, move nothing and remove "
+            "nothing. " + _MAP_NEVER)
 
 
 def _fence(p: dict, only: Any = None, redo: Any = None) -> list[list[float]]:
@@ -2931,6 +2932,17 @@ def _map_rec(name: str) -> dict:
         raise GameError(f"No table map is kept as {name}. Call map_proof with no name to list them.")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _map_file(name: str) -> str:
+    """Where a table map's painting is kept, or "" if it has gone: with the art when the painter made it, and
+    with the maps when the engine pieced it together from two paintings, which costs nothing and so does not
+    count toward the day's limit."""
+    for folder in (ART_DIR, MAP_DIR):
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            return path
+    return ""
 
 
 def _map_keep(rec: dict) -> None:
@@ -3087,13 +3099,14 @@ def _small(data: bytes, width: int = 1024) -> bytes:
 def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style: str = "", notes: str = "",
               of: str = "", fix: str = "", size: str = "", model: str = "", prompt: str = "",
               plan_only: bool = False, only: list | None = None, redo: list | None = None,
-              reset: bool = True) -> tuple[dict, list[bytes]]:
+              reset: bool = True, take: str = "") -> tuple[dict, list[bytes]]:
     """Paint a battle map for the DM's own table from a floor plan, or correct one already painted. Returns
     what was done and pictures for Claude to look at: the painting as it came, then the same with the plan's
     squares and shapes drawn over it. `of` and `fix` paint an earlier painting again with corrections, and
     `only` or `redo` fence that round to a few patches, which are first put back to the plan (reset) and
-    which alone are taken from what the painter returns. plan_only draws the plan, or the painting with its
-    fenced patches reset, and paints nothing."""
+    which alone are taken from what the painter returns. `take` names another painting of the same map: the
+    fenced patches are then filled with its paint and the painter is not asked at all. plan_only draws the
+    plan, or the painting with its fenced patches reset, and paints nothing."""
     import io
     from PIL import Image
     earlier = _map_rec(of) if str(of).strip() else None
@@ -3108,13 +3121,26 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     picture, canvas = _plan_picture(p)
     legend = _plan_legend(p)
     regions = _fence(p, only, redo) if earlier and (only or redo) else []
+    other = None
+    if str(take).strip():                                      # the patches come from another painting of this map
+        if not regions:
+            raise GameError("`take` fills fenced patches with another painting's paint: give `of`, the painting "
+                            "to patch, and `only` or `redo` for the patches.")
+        other = _map_rec(take)
+        if ((other["plan"]["width"], other["plan"]["height"]) != (p["width"], p["height"])
+                or other["name"] == earlier["name"]):
+            raise GameError("`take` names another painting of the same map: one whose plan has the same width "
+                            "and height.")
+        if not _map_file(other["name"]):
+            raise GameError(f"The painting {other['name']} is no longer on the engine, so nothing can be taken "
+                            "from it.")
     base = None
     if earlier:
-        was = os.path.join(ART_DIR, earlier["name"])
-        if not os.path.exists(was):
+        was = _map_file(earlier["name"])
+        if not was:
             raise GameError(f"The painting {earlier['name']} is no longer on the engine, so it cannot be corrected.")
         base = Image.open(was).convert("RGB")
-        if regions and reset:                                  # the patches go back to the plan's flat colours
+        if regions and reset and not other:                    # the patches go back to the plan's flat colours
             start = _fence_reset(base, picture, canvas, regions)
         else:
             start = base
@@ -3136,6 +3162,29 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
         facts["margin"] = (f"The plan is not one of the painter's picture shapes, so it sits in a "
                            f"{canvas['ratio']} picture with {_num(max(canvas['ox'], canvas['oy']))} squares "
                            "to spare on two sides; the margin is cut off when the map is finished.")
+    if other:
+        source = Image.open(_map_file(other["name"])).convert("RGB")
+        came = _fence_merge(base, source, canvas, regions)
+        data = _jpeg(came, 95)
+        name = secrets.token_hex(16) + ".jpg"
+        os.makedirs(MAP_DIR, exist_ok=True)
+        with open(os.path.join(MAP_DIR, name), "wb") as f:     # pieced together, not painted: see _map_file
+            f.write(data)
+        rec = {"name": name, "title": title, "plan": p, "canvas": canvas, "asked": "", "scene": str(scene).strip()[:500],
+               "style": str(style).strip()[:300], "model": "", "size": list(came.size), "made": int(time.time()),
+               "of": earlier["name"], "fix": "", "fenced": regions, "took": other["name"]}
+        _map_keep(rec)
+        softer = max(came.size) > 1.2 * max(source.size)
+        return dict(facts, painted=False, name=name, link=f"{_public_base()}/art/{name}", corrects=earlier["name"],
+                    taken_from=other["name"], painted_size=list(came.size),
+                    pixels_to_a_square=round(min(came.size[0] / canvas["cw"], came.size[1] / canvas["ch"]), 1),
+                    next="Nothing was painted and nothing was spent. The fenced patches (yellow on the second "
+                         "picture) now hold the other painting's own paint, fitted to this one, and the rest is "
+                         "this painting as it was, pixel for pixel. "
+                         + ("That paint comes from a smaller painting, so it is a little softer than the paint "
+                            "round it. " if softer else "")
+                         + "Look at each patch and its edges with map_proof (crop). When it is right, "
+                         "finish_map makes the files for the table."), [_small(data), _map_look(rec, data)]
     if plan_only and regions:
         return dict(facts, painted=False, asks=ask,
                     next="This is the painting the painter would be handed, its fenced patches "
@@ -3208,8 +3257,8 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
     import io
     from PIL import Image
     earlier = _map_rec(name)
-    was = os.path.join(ART_DIR, earlier["name"])
-    if not os.path.exists(was):
+    was = _map_file(earlier["name"])
+    if not was:
         raise GameError(f"The painting {earlier['name']} is no longer on the engine, so it cannot be enlarged.")
     size = str(size).strip().upper() or "4K"
     if size not in ("2K", "4K"):
@@ -3225,7 +3274,7 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
             raise GameError("An enlargement keeps the map's layout: give a plan of the same width and height, "
                             "or none.")
     picture, canvas = _plan_picture(p)
-    ask = str(prompt).strip() or _map_enlarge_prompt(earlier.get("scene", ""))
+    ask = str(prompt).strip() or _map_enlarge_prompt()
     made, limit = _painted_today()
     if made >= limit:
         raise GameError(f"The engine has painted {made} pictures in the last day, which is its limit "
@@ -3250,9 +3299,10 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
     _map_keep(rec)
     w, h = p["width"], p["height"]
     changed = []
-    for x0, y0, x1, y1 in seen["places"]:                          # each with half a square round it, to look at or to fence
+    for x0, y0, x1, y1 in seen["places"]:                          # `only`: the place with half a square round it
         left, top = max(0.0, x0 - 0.5), max(0.0, y0 - 0.5)
-        changed.append({"squares": _label(int(x0), int(y0)) + "-" + _label(min(w - 1, int(x1 - 0.01)), min(h - 1, int(y1 - 0.01))),
+        last = _label(min(w - 1, int(x1 - 0.01)), min(h - 1, int(y1 - 0.01)))
+        changed.append({"squares": _label(int(x0), int(y0)) + "-" + last,
                         "only": [left, top, min(float(w), x1 + 0.5) - left, min(float(h), y1 + 0.5) - top]})
     out = {"title": rec["title"], "squares": [w, h], "picture_shape": canvas["ratio"], "painted": True, "name": new,
            "link": f"{_public_base()}/art/{new}", "enlarges": earlier["name"], "model": used,
@@ -3264,10 +3314,11 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
         out["next"] = (f"Finer brushwork was asked for and nothing else, but the larger painting differs from "
                        f"the smaller one in {len(changed)} place{'s' if len(changed) != 1 else ''}{more}: `changed`, "
                        "boxed in orange on the second picture. Look at each in both paintings with map_proof "
-                       "(crop: its `only`). A thing or a mark that has gone, moved or turned into something else "
-                       "is put back with a fenced round of paint_map on this painting (only: its `only`), if it "
-                       "is a surface or one big thing; a change that does no harm can stay. Then finish_map makes "
-                       "the files for the table.")
+                       "(crop: its `only`). Where a thing or a mark has gone, changed or been added, put the "
+                       f"smaller painting's own paint back: paint_map with of: this name, take: {earlier['name']} "
+                       "and only: the `only` of each such place, all in one call. That costs nothing and is "
+                       "exact, if a little softer than the paint round it. A change that does no harm can stay. "
+                       "Then finish_map makes the files for the table.")
     else:
         out["next"] = ("The larger painting differs from the smaller one nowhere beyond finer brushwork. Two "
                        "pictures follow: the painting as it came, then its proof. Look it over once, then "
@@ -3311,8 +3362,8 @@ def map_proof(name: str = "", crop: list | None = None, grid: bool = True, outli
         kept.sort(key=lambda r: r["made"], reverse=True)
         return {"maps": kept[:40], "count": len(kept)}, []
     rec = _map_rec(name)
-    path = os.path.join(ART_DIR, rec["name"])
-    if not os.path.exists(path):
+    path = _map_file(rec["name"])
+    if not path:
         raise GameError(f"The painting {rec['name']} is no longer on the engine.")
     with open(path, "rb") as f:
         data = f.read()
@@ -3328,6 +3379,7 @@ def map_proof(name: str = "", crop: list | None = None, grid: bool = True, outli
              "squares": [rec["plan"]["width"], rec["plan"]["height"]], "painted_size": rec.get("size"),
              "shapes": [f"{e['n']}. {e['name']} ({e['squares']})" for e in legend],
              **({"enlarges": rec["of"]} if rec.get("enlarged") else
+                {"corrects": rec["of"], "taken_from": rec["took"]} if rec.get("took") else
                 {"corrects": rec["of"], "fix": rec["fix"]} if rec.get("of") else {}),
              **({"cropped_to": crop} if crop else {})},
             [look])
@@ -3340,8 +3392,8 @@ def finish_map(name: str, px_per_square: int = 0) -> tuple[dict, list[bytes]]:
     import io
     from PIL import Image, ImageDraw
     rec = _map_rec(name)
-    path = os.path.join(ART_DIR, rec["name"])
-    if not os.path.exists(path):
+    path = _map_file(rec["name"])
+    if not path:
         raise GameError(f"The painting {rec['name']} is no longer on the engine.")
     p = rec["plan"]
     part, _ = _map_part(rec, Image.open(path).convert("RGB"))

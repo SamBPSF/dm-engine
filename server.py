@@ -275,7 +275,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
 def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style: str = "", notes: str = "",
               of: str = "", fix: str = "", size: str = "", model: str = "", prompt: str = "",
               plan_only: bool = False, only: list[list[float]] | None = None, redo: list[int] | None = None,
-              reset: bool = True) -> list[str | Picture]:
+              reset: bool = True, take: str = "") -> list[str | Picture]:
     """NOT FOR PLAY. Paint a battle map for a human DM's own table from a floor plan you draw, and get the
     painting back to look at. (In a solo game on this engine, a fight's map is painted with map_art.)
     Lay the place out as `plan`, in 5 ft squares from the top left (x east, y south; halves and quarters
@@ -316,6 +316,10 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     not of layout. plan_only=true with a fence shows you the painting with its patches reset, unpainted. An
     unfenced round (`of` and `fix` alone) lets the painter change anything, and it has deleted things it
     was not asked about: use it only for a change to the whole picture. Each painting takes up to a minute.
+    take: the name of another painting of the same map. With `of` and a fence, the fenced patches are filled
+    with that painting's own paint, fitted to this one, and the painter is not asked: it costs nothing and
+    does not count toward the day's paintings. Use it to put back what a later painting lost (enlarge_map
+    tells you when), or to keep one painting's version of a room in another. Any number of patches, to 12.
     size: 2K (the default), 1K or 4K. Lay a map out and correct it at 2K, which costs about half of 4K and
     keeps a big plan better; when it is right and its squares are under about 60 pixels, enlarge_map paints
     it again at 4K. Leave model and prompt empty (prompt replaces the engine's whole request to the
@@ -324,7 +328,7 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     with the squares ruled and lettered and your shapes outlined and numbered over the paint. The DM sees
     nothing until you give them a link."""
     return _show(engine.paint_map, title, plan, scene, style, notes, of, fix, size, model, prompt, plan_only,
-                 only, redo, reset)
+                 only, redo, reset, take)
 
 
 @mcp.tool()
@@ -338,12 +342,14 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
     if the painter put things elsewhere than your plan had them and you accepted that: the plan brought
     into line with the painting, the same width and height, so that the painter is not shown two layouts.
     Leave model and prompt empty.
-    The painter does not copy: it paints the picture anew, and it has dropped faint marks on the ground and
-    laid a new surface on a road. So the engine compares the two paintings square by square and returns
-    `changed`: the places where they differ by more than brushwork, strongest first, each with its squares
-    and an `only` ([x, y, w, h]) to pass to map_proof as `crop`, for this painting and for the small one, or
-    to a fenced round of paint_map on this painting. An empty `changed` means nothing was found. You get
-    the facts, the larger painting as it came, and its proof with those places boxed in orange."""
+    The painter does not copy: it paints the picture anew, and it has dropped marks from the ground, put out
+    a fire and added steam to a machine. So the engine compares the two paintings square by square and
+    returns `changed`: the places where they differ by more than brushwork, strongest first, each with its
+    squares and an `only` ([x, y, w, h]). Look at each place in both paintings (map_proof, crop: its `only`).
+    Where something has gone, changed or been added, put the small painting's own paint back: paint_map
+    with of: the larger painting, take: the small one, and only: those boxes, all in one call. That is free
+    and exact, if a little softer than the paint round it. An empty `changed` means nothing was found. You
+    get the facts, the larger painting as it came, and its proof with those places boxed in orange."""
     return _show(engine.enlarge_map, name, size, plan, model, prompt)
 
 

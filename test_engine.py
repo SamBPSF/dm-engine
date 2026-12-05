@@ -1716,8 +1716,9 @@ assert big["enlarges"] == first and big["title"] == "Crypt" and big["name"].ends
 assert big["painted_size"] == [5056, 3392] and big["was_size"] == [2528, 1696] and big["pixels_to_a_square"] == 421.3
 assert big["changed"] == [] and "nowhere beyond finer brushwork" in big["next"] and "warning" not in big
 assert words.startswith("Two pictures are attached.") and "where the two differ, the first picture is right" in words
-assert "Add nothing new, move nothing and remove nothing." in words and "scorch marks" in words
-assert "The place: a damp crypt by torchlight." in words and words.endswith(g._MAP_NEVER)
+assert "Add nothing, move nothing and remove nothing." in words and "scorch marks" in words
+assert "the same painting, only sharper" in words and "every fire, flame and glow" in words
+assert "The place:" not in words and "grain of wood" not in words and words.endswith(g._MAP_NEVER)   # nothing to add is named
 assert shape == "3:2" and sent == plan_png and more["size"] == "4K" and more["patience"] == 150 and more["tries"] == 2
 assert len(more["before"]) == 1 and Image.open(io.BytesIO(more["before"][0][0])).size == (2048, 1374)
 assert len(pictures) == 2 and all(Image.open(io.BytesIO(b)).format == "JPEG" for b in pictures)
@@ -1730,10 +1731,45 @@ forgets.append((8, 2, 10, 4, (250, 250, 250)))                                  
 lost, pictures = g.enlarge_map(first)
 assert lost["changed"] == [{"squares": "I3-J4", "only": [7.5, 1.5, 3.0, 3.0]}], lost["changed"]
 assert "differs from the smaller one in 1 place:" in lost["next"] and "boxed in orange" in lost["next"] and "warning" not in lost
+assert f"take: {first}" in lost["next"]
 assert g._map_rec(lost["name"])["changed"] == [[8.0, 2.0, 10.0, 4.0]]
 proof = Image.open(io.BytesIO(pictures[1])).convert("RGB")                            # the place is boxed on the proof
 edge = proof.getpixel((20 + int(7.5 * 1024 / 12), 20 + int(3 * 1024 / 12)))
 assert edge[0] > 200 and 80 < edge[1] < 170 and edge[2] < 90, edge
+# what the larger painting has lost is put back with the smaller painting's own paint: the painter is not asked,
+# nothing counts toward the day's limit, and outside the patch the larger painting is left as it was
+had, calls_so_far = g._painted_today()[0], len(asked)
+back, pictures = g.paint_map(of=lost["name"], only=[lost["changed"][0]["only"]], take=first)
+assert back["painted"] is False and back["taken_from"] == first and back["corrects"] == lost["name"], back
+assert back["painted_size"] == [5056, 3392] and back["fenced"] == ["H2-K5"] and "a little softer" in back["next"], back
+assert len(asked) == calls_so_far and g._painted_today()[0] == had and len(pictures) == 2
+assert os.path.exists(os.path.join(g.MAP_DIR, back["name"])) and not os.path.exists(os.path.join(g.ART_DIR, back["name"]))
+whole = Image.open(os.path.join(g.MAP_DIR, back["name"])).convert("RGB")
+blank = Image.open(os.path.join(g.ART_DIR, lost["name"])).convert("RGB")
+big_sq = lambda x, y: (int(x * 5056 / 12), int(y * 3392 / 8))  # noqa: E731
+assert far(blank.getpixel(big_sq(9, 3)), (250, 250, 250)) < 12 < far(before_im.getpixel(sq(9, 3)), (250, 250, 250))
+assert far(whole.getpixel(big_sq(9, 3)), before_im.getpixel(sq(9, 3))) < 12            # the stools are back
+for x, y in ((5, 5), (2.5, 3), (11.5, 7), (6.5, 3), (9, 5.5)):                          # and nothing else has changed
+    assert far(whole.getpixel(big_sq(x, y)), blank.getpixel(big_sq(x, y))) < 12, (x, y)
+kept_back = g._map_rec(back["name"])
+assert kept_back["took"] == first and kept_back["of"] == lost["name"] and kept_back["fenced"] == [[7.5, 1.5, 10.5, 4.5]]
+assert g.map_proof(back["name"])[0]["taken_from"] == first and "fix" not in g.map_proof(back["name"])[0]
+assert g.finish_map(back["name"], px_per_square=50)[0]["size"] == [600, 400]          # every tool finds it where it is kept
+assert g.paint_map(of=back["name"], only=[[8, 2, 2, 2]], plan_only=True)[0]["painted"] is False
+same_size, _ = g.paint_map(of=first, redo=[5], take=third)                             # and between two paintings of one size
+assert same_size["taken_from"] == third and "softer" not in same_size["next"] and same_size["painted_size"] == [2528, 1696]
+assert far(Image.open(os.path.join(g.MAP_DIR, same_size["name"])).convert("RGB").getpixel(sq(2.5, 3)), (255, 0, 255)) < 12
+by_name = g.open_sealed("x", "call: paint_map " + json.dumps({"of": lost["name"], "only": [[7.5, 1.5, 3, 3]], "take": first}))
+assert by_name["taken_from"] == first and len(by_name["_pictures"]) == 2
+for wrong, why in (({"of": lost["name"], "take": first, "fix": "Put the stools back."}, "`take` fills fenced patches"),
+                   ({"of": lost["name"], "only": [[8, 2, 2, 2]], "take": lost["name"]}, "another painting of the same map"),
+                   ({"of": lost["name"], "only": [[8, 2, 2, 2]], "take": "0" * 32 + ".png"}, "No table map is kept"),
+                   ({"of": back["name"], "size": "4K"}, "nothing to enlarge at 4K")):
+    try:
+        (g.enlarge_map(back["name"]) if "size" in wrong else g.paint_map(**wrong))
+        raise AssertionError(f"a bad take was let through: {wrong}")
+    except g.GameError as ex:
+        assert why in str(ex), ex
 forgets.append((4, 4, 4.5, 4.5, tuple(v + 45 for v in floor)))                        # half a square a shade paler is let pass
 assert g.enlarge_map(first)[0]["changed"] == lost["changed"]
 forgets[-1] = (4, 4, 4.5, 4.5, (250, 250, 250))                                       # but not half a square that has gone
@@ -1763,7 +1799,13 @@ assert g._map_changes(g._map_rec(first), same, same) == {"places": [], "count": 
 # a painting whose squares are small says that it can be enlarged; one whose squares are large does not
 g._gemini_image = stand_in
 wide = {"width": 60, "height": 40, "ground": "grass", "shapes": [{"name": "Old oak tree", "circle": [30, 20, 3]}]}
-assert "A square of this painting is only 42 pixels" in g.paint_map("Meadow", wide)[0]["next"]
+meadow = g.paint_map("Meadow", wide)[0]
+assert "A square of this painting is only 42 pixels" in meadow["next"]
+try:
+    g.paint_map(of=first, only=[[8, 2, 2, 2]], take=meadow["name"])                    # a painting of some other map
+    raise AssertionError("paint was taken from a map of another size")
+except g.GameError as ex:
+    assert "another painting of the same map" in str(ex)
 assert "enlarge_map" not in g.paint_map("Crypt", crypt)[0]["next"]
 # a closer look lists only the shapes that lie in it, and the columns of a wide map are lettered as a spreadsheet's
 near = g.map_proof(second, crop=[1, 1, 4, 4])[0]["shapes"]
