@@ -1440,6 +1440,201 @@ for bad in ("../../engine.py", "0" * 32 + ".jpg"):
         raise AssertionError("art_view opened something that is not a painting")
     except g.GameError:
         pass
+
+# maps for the table: a floor plan of any shapes is drawn for the painter, painted, checked, corrected and finished.
+# The painter makes only a few shapes of picture: a plan that is one of them fills it, and any other sits in the middle.
+assert g._plan_canvas(21, 14) == {"ratio": "3:2", "cw": 21.0, "ch": 14.0, "ox": 0.0, "oy": 0.0}
+odd, tall = g._plan_canvas(20, 14), g._plan_canvas(10, 15)
+assert (odd["ratio"], odd["cw"], odd["ox"], odd["oy"]) == ("3:2", 21.0, 0.5, 0.0) and (tall["ratio"], tall["ox"]) == ("2:3", 0.0)
+for bad, why in (({"width": 2, "height": 9}, "between 3 and 100"), ({"width": 60, "height": 10}, "2.4 times"),
+                 ({"width": 12, "height": 8, "shapes": [{"rect": [0, 0, 1, 1]}]}, "needs a `name`"),
+                 ({"width": 12, "height": 8, "shapes": [{"name": "Table", "rect": [0, 0, 1, 1], "circle": [1, 1, 1]}]}, "exactly one"),
+                 ({"width": 12, "height": 8, "shapes": [{"name": "Table", "rect": [0, 0, -1, 1]}]}, "is not right"),
+                 ({"width": 12, "height": 8, "shapes": [{"name": "Table", "poly": [[0, 0], [1, 1]]}]}, "is not right"),
+                 ({"width": 12, "height": 8, "shapes": [{"name": "Table", "kind": "sofa", "rect": [0, 0, 1, 1]}]}, "kind is one of"),
+                 ({"width": 12, "height": 8, "shapes": [{"name": "Table", "colour": "brown", "rect": [0, 0, 1, 1]}]}, "#7a5a3c"),
+                 ({"width": 12, "height": 8, "base": "lava"}, "`base` is"), ("a crypt", "Give the floor plan")):
+    try:
+        g._plan_check(bad)
+        raise AssertionError(f"a bad plan was taken: {bad}")
+    except g.GameError as ex:
+        assert why in str(ex), ex
+crypt = {"width": 12, "height": 8, "base": "void", "ground": "flagstones", "shapes": [
+    {"name": "Vault floor of flagstones", "kind": "floor", "rect": [1, 1, 6, 6], "walled": 0.5},
+    {"name": "Side chamber floor", "kind": "floor", "rect": [7, 1, 4, 6], "walled": 0.5},
+    {"name": "Oak door", "kind": "door", "rect": [6.75, 2, 0.5, 1]},
+    {"name": "Open archway", "kind": "door", "rect": [6.7, 5, 0.6, 1]},
+    {"name": "Stone coffin", "rect": [2, 2, 1, 2], "note": "its lid ajar"},
+    {"name": "Stone pillar", "circle": [5, 5, 0.5]},
+    {"name": "Wooden stools", "rect": [8, 2, 2, 2], "each": True},
+    {"name": "Inner wall", "kind": "wall", "line": [[9, 4.5], [11, 4.5]], "wide": 0.4},
+    {"name": "Stream", "kind": "floor", "line": [[7.5, 6.5], [9, 5.5], [10.5, 6.5]], "wide": 0.6}]}
+checked = g._plan_check(crypt)
+plan_png, canvas = g._plan_picture(checked)
+plan = Image.open(io.BytesIO(plan_png)).convert("RGB")
+assert canvas["ratio"] == "3:2" and plan.size == (1152, 768)
+spot = lambda x, y: plan.getpixel((int(x * 96), int(y * 96)))  # noqa: E731
+floor, wall, stone, wood = g._ground_colour("flagstones"), g._PLAN_WALL, g._MATERIALS[1][0], g._MATERIALS[0][0]
+assert spot(0.3, 0.3) == g._PLAN_VOID and spot(11.7, 7.7) == g._PLAN_VOID            # what is not a floor is solid
+assert spot(4, 4) == floor and spot(10, 3) == floor and floor != g._PLAN_VOID
+assert spot(1.0, 4) == wall and spot(1.0, 1.0) == wall and spot(7.0, 4) == wall       # a wall round each floor, one where two meet
+assert spot(7.0, 2.5) == wood and spot(7.0, 5.5) == floor                             # a door in the wall, and a way through it
+assert spot(2.5, 3) == stone and spot(5, 5) not in (stone, floor, wall)               # a second stone thing, in another shade
+assert spot(8.5, 2.5) not in (floor, wall) and spot(9.0, 2.5) == floor                # several of a thing, one to a square
+assert spot(10, 4.5) == wall and spot(9, 5.5) not in (floor, wall)                    # a wall given as a line, and a stream
+legend = {e["n"]: e for e in g._plan_legend(checked)}
+assert legend[5]["line"] == "Stone coffin: a 1-by-2 block halfway down, on the left (column 3, rows 3 to 4), its lid ajar"
+assert legend[5]["squares"] == "C3-C4" and legend[6]["line"].startswith("Stone pillar: a circle 1 square across halfway down, in the middle")
+assert legend[7]["line"].endswith("one in each of its 4 squares") and "runs left to right, halfway down, on the right" in legend[8]["line"]
+words = g._table_map_prompt(checked, canvas, "a damp crypt by torchlight")
+for said in ("Restyle the attached floor plan", "12 squares wide and 8 deep", "The dark bands are walls (Inner wall)",
+             "near-black areas are solid rock", "Open archway: a 0.5-by-1 block", "Vault floor of flagstones: a 6-by-6 block",
+             "a damp crypt by torchlight", "published adventure", "No people, no creatures"):
+    assert said in words, said
+assert "does not fill the picture" not in words and "test-key" not in words
+padded = g._plan_check({"width": 20, "height": 14, "ground": "trampled grass", "shapes": [{"name": "Old oak tree", "circle": [10, 7, 2]}]})
+words = g._table_map_prompt(padded, g._plan_canvas(20, 14), "a clearing", "ink and watercolour", "Frost on the grass.")
+assert "does not fill the picture: a plain margin 0.5 squares wide lies left and right" in words and "solid rock" not in words
+assert "Everything the plan leaves open is trampled grass" in words and "Style: ink and watercolour." in words and "Frost on the grass." in words
+# the painter is asked through one stand-in, which "paints" the plan it was handed at twice the size
+asked = []
+
+
+def stand_in(prompt, aspect, plan=b"", model="", **more):
+    asked.append((prompt, aspect, plan, more))
+    out = io.BytesIO()
+    Image.open(io.BytesIO(plan)).convert("RGB").resize((2528, 1696)).save(out, "PNG")
+    return out.getvalue(), "image/png", "stand-in"
+
+
+g._gemini_image = stand_in
+had = g._painted_today()[0]
+facts, pictures = g.paint_map("Crypt", crypt, "a damp crypt", plan_only=True)        # the plan alone: nothing is painted
+assert facts["painted"] is False and len(pictures) == 1 and not asked and facts["asks"].startswith("Restyle")
+facts, pictures = g.paint_map("Crypt", crypt, "a damp crypt by torchlight")
+first = facts["name"]
+assert facts["painted"] and facts["painted_size"] == [2528, 1696] and facts["link"] == f"https://engine.test/art/{first}"
+assert facts["shapes"][4] == "5. Stone coffin (C3-C4)" and "warning" not in facts
+assert asked[-1][1] == "3:2" and asked[-1][2] == plan_png and asked[-1][3] == {"size": "2K", "before": (), "patience": 150, "tries": 2}
+assert len(pictures) == 2 and all(Image.open(io.BytesIO(b)).format == "JPEG" for b in pictures)
+assert Image.open(io.BytesIO(pictures[0])).size == (1024, 687) and Image.open(io.BytesIO(pictures[1])).size == (1044, 707)
+assert g._painted_today()[0] == had + 1                                               # a painting counts once, whatever is kept beside it
+for wrong, why in (({"of": first}, "Say what to correct"), ({"of": "0" * 32 + ".png", "fix": "x"}, "No table map is kept"),
+                   ({"title": "No plan"}, "Give the floor plan"), ({"plan": crypt, "size": "8K"}, "size is 1K, 2K or 4K")):
+    try:
+        g.paint_map(**wrong)
+        raise AssertionError(f"paint_map took {wrong}")
+    except g.GameError as ex:
+        assert why in str(ex), ex
+# a correcting round hands back the painting, then the plan, and asks for the named changes only
+fixed, _ = g.paint_map(of=f"https://engine.test/art/{first}", fix="The coffin is painted a row too high: it belongs in rows 3 to 4.")
+second = fixed["name"]
+words, _, sent, more = asked[-1]
+assert fixed["corrects"] == first and fixed["title"] == "Crypt" and second != first and sent == plan_png
+assert words.startswith("The first picture is a hand-painted battle map") and "it belongs in rows 3 to 4" in words
+assert "a damp crypt by torchlight" in words and len(more["before"]) == 1 and more["before"][0][1] == "image/jpeg"
+assert Image.open(io.BytesIO(more["before"][0][0])).size == (2048, 1374)
+# looking again, closer: a few squares of the painting, larger, and the list of what is kept
+facts, pictures = g.map_proof(second, crop=[1, 1, 4, 4], width=600)
+assert facts["corrects"] == first and facts["cropped_to"] == [1, 1, 4, 4] and Image.open(io.BytesIO(pictures[0])).size == (616, 620)
+bare = Image.open(io.BytesIO(g.map_proof(second, grid=False, outlines=False, width=600)[1][0]))
+assert bare.size[0] == 600 and 401 <= bare.size[1] <= 404 and all(abs(a - b) < 12 for a, b in zip(bare.getpixel((300, 200)), floor))
+kept, none = g.map_proof()
+assert none == [] and kept["count"] == 2 and {m["name"] for m in kept["maps"]} == {first, second}
+try:
+    g.map_proof(second, crop=[40, 40, 2, 2])
+    raise AssertionError("a crop off the plan was shown")
+except g.GameError:
+    pass
+# finishing: the plan's part of the painting, every square the same whole number of pixels, clean and ruled
+done, shown = g.finish_map(second, px_per_square=70)
+sheet = lambda link: Image.open(os.path.join(g.MAP_DIR, link.rsplit("/", 1)[-1])).convert("RGB")  # noqa: E731
+clean, ruled = sheet(done["clean"]), sheet(done["with_grid"])
+assert done["size"] == [840, 560] and done["pixels_to_a_square"] == 70 and clean.size == ruled.size == (840, 560)
+assert "70 pixels a square" in done["for_a_virtual_tabletop"] and Image.open(io.BytesIO(shown[0])).size == (840, 560)
+diff = lambda x, y: sum(abs(a - b) for a, b in zip(clean.getpixel((x, y)), ruled.getpixel((x, y))))  # noqa: E731
+assert diff(315, 315) < 12 and diff(280, 315) > 40 and diff(315, 280) > 40           # ruled on the squares' edges, nowhere else
+assert g._painted_today()[0] == had + 2 and g._map_rec(second)["sheets"]["px"] == 70
+old_files = [os.path.join(g.MAP_DIR, n) for n in g._map_rec(second)["sheets"]["files"]]
+again, _ = g.finish_map(second)                                                       # at the painting's own size, replacing the first
+assert again["pixels_to_a_square"] == 211 and again["size"] == [2532, 1688] and "note" not in again
+assert not any(os.path.exists(f) for f in old_files) and "enlarged" in g.finish_map(second, px_per_square=400)[0]["note"]
+# a plan that is not one of the painter's shapes: its margin is cut away again when the map is finished
+facts, _ = g.paint_map("Clearing", {"width": 20, "height": 14, "ground": "grass", "shapes": [{"name": "Old oak tree", "circle": [10, 7, 2]}]})
+assert facts["picture_shape"] == "3:2" and "0.5 squares to spare" in facts["margin"]
+assert g.finish_map(facts["name"], px_per_square=50)[0]["size"] == [1000, 700]
+os.environ["GEMINI_DAILY_IMAGES"] = str(g._painted_today()[0])                        # the day's limit holds for table maps too
+try:
+    g.paint_map("One too many", crypt)
+    raise AssertionError("a map was painted past the day's limit")
+except g.GameError as ex:
+    assert "limit" in str(ex)
+assert g.paint_map("One too many", crypt, plan_only=True)[0]["painted"] is False      # but a plan can still be drawn
+os.environ.pop("GEMINI_DAILY_IMAGES")
+# the request itself: an earlier painting first, then the plan, then the words; a larger picture asked for by size;
+# and the finished picture taken, not a sketch the painter made on the way
+import base64  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+calls = []
+
+
+class _Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return __import__("json").dumps(self.body).encode()
+
+
+def fake_urlopen(req, timeout=0):
+    body = __import__("json").loads(req.data.decode())
+    calls.append((req.full_url, body, timeout, dict(req.header_items())))
+    if body.get("generationConfig", {}).get("imageConfig", {}).get("imageSize") == "9K":
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"error": {"message": "bad size"}}'))
+    pic = lambda b: {"mimeType": "image/jpeg", "data": base64.b64encode(b).decode()}  # noqa: E731
+    return _Reply({"candidates": [{"content": {"parts": [{"inlineData": pic(b"sketch"), "thought": True}, {"text": "done"},
+                                                         {"inlineData": pic(b"finished")}]}}]})
+
+
+real_open, urllib.request.urlopen = urllib.request.urlopen, fake_urlopen
+data, kind, model = real_painter("paint it", "3:2", b"PLAN", "", size="2k", before=((b"EARLIER", "image/jpeg"),), patience=7)
+url, body, waited, headers = calls[-1]
+parts = body["contents"][0]["parts"]
+assert (data, kind, model) == (b"finished", "image/jpeg", "gemini-3-pro-image") and waited == 7 and len(calls) == 1
+assert [list(part)[0] for part in parts] == ["inline_data", "inline_data", "text"] and parts[2]["text"] == "paint it"
+assert [base64.b64decode(part["inline_data"]["data"]) for part in parts[:2]] == [b"EARLIER", b"PLAN"]
+assert body["generationConfig"]["imageConfig"] == {"aspectRatio": "3:2", "imageSize": "2K"}
+assert "test-key-not-real" not in url and "test-key-not-real" in headers.values()
+calls.clear()
+assert real_painter("paint it", "1:1", size="9K")[0] == b"finished"                   # a size it refuses: the usual picture is asked for
+assert len(calls) == 2 and calls[1][1]["generationConfig"]["imageConfig"] == {"aspectRatio": "1:1"}
+calls.clear()
+assert real_painter("paint it", "1:1")[0] == b"finished" and calls[0][2] == 90 and len(calls[0][1]["contents"][0]["parts"]) == 1
+
+
+def refuses(req, timeout=0):                                                          # every painter is down
+    calls.append(req.full_url)
+    raise urllib.error.HTTPError(req.full_url, 503, "Unavailable", {}, io.BytesIO(b'{"error": {"message": "overloaded"}}'))
+
+
+calls.clear()
+urllib.request.urlopen = refuses
+for tries, asked_of in ((2, 2), (0, 5)):                                              # a table map asks two painters, a fight map all
+    try:
+        real_painter("paint it", "1:1", tries=tries)
+        raise AssertionError("a picture came from a painter that was down")
+    except g.GameError as ex:
+        assert "did not paint" in str(ex) and "overloaded" in str(ex)
+    assert len(calls) == asked_of and "gemini-3-pro-image:" in calls[0], calls
+    calls.clear()
+urllib.request.urlopen = real_open
 g._gemini_image = real_painter
 os.environ.pop("GEMINI_API_KEY"), os.environ.pop("PUBLIC_URL")
 

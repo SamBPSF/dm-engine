@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -17,6 +18,7 @@ from urllib.parse import unquote
 
 import uvicorn
 from mcp.server.apps import Apps, ResourceCsp
+from mcp.server.mcpserver import Image as Picture
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server import CacheHint
@@ -100,6 +102,16 @@ def _run(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except engine.GameError as e:
         return {"error": str(e)}
+
+
+def _show(fn, *args, **kwargs) -> list:
+    """Run an engine call that answers with facts and pictures: the facts as text, then each picture as a
+    picture, which Claude sees and the person in the chat does not."""
+    try:
+        facts, pictures = fn(*args, **kwargs)
+    except engine.GameError as e:
+        return [json.dumps({"error": str(e)})]
+    return [json.dumps(facts, ensure_ascii=False)] + [Picture(data=p, format="jpeg") for p in pictures]
 
 
 # The engine's own view of the battle map, drawn inside the chat rather than passed through the Narrator
@@ -256,6 +268,61 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
     the painting away. Leave `model` empty: 'fast' asks for Gemini's quicker, cheaper painter, which keeps
     less closely to the map's layout, and is only for when the player asks for it."""
     return _run(engine.map_art, campaign, scene, remove, model)
+
+
+@mcp.tool()
+def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style: str = "", notes: str = "",
+              of: str = "", fix: str = "", size: str = "", model: str = "", prompt: str = "",
+              plan_only: bool = False) -> list[str | Picture]:
+    """NOT FOR PLAY. Paint a battle map for a human DM's own table from a floor plan you draw, and get the
+    painting back to look at. (In a solo game on this engine, a fight's map is painted with map_art.)
+    Lay the place out as `plan`, in 5 ft squares from the top left (x east, y south; halves and quarters
+    are fine):
+      {width, height, ground: "what the open floor or ground is", base: "ground" or "void", shapes: [...]}
+    base "void" leaves black everything that is not given as a floor: use it for buildings and dungeons.
+    Each shape is {name, kind, and ONE of rect [x, y, w, h], circle [cx, cy, r], oval [x, y, w, h],
+    poly [[x, y], ...], line [[x, y], ...] with `wide`}. kind: floor (an area of ground: a room, a pool, a
+    road; walled: 0.5 puts a wall that thick along its edge), void, wall (usually a line), door (a strip
+    across its wall; call it an opening or an archway for a gap with no door in it), or thing (the default:
+    whatever stands in the place). Optional: note (a few words for the painter), colour "#rrggbb", each:
+    true (a rect holding several of a thing, one to a square). Name each shape for what it is and is made
+    of ("Oak table", "Stone pillar"): the name colours it on the plan and tells the painter what to paint.
+    Draw everything at its true size. The layers are fixed (floors, walls, doors, things), and within one
+    the order is yours. A plan in one of the painter's picture shapes wastes nothing: 1:1, 5:4, 4:3, 3:2,
+    16:9 or 21:9, or those turned upright (21x14, 24x16, 30x20, 20x15, 32x18, 20x20).
+    scene: the place, its state, the hour and the light, in a line or two. style: the look of the painting,
+    to keep one campaign's maps alike; empty gives a hand-painted, published-adventure look. notes: anything
+    more for the painter.
+    plan_only=true draws the plan and shows it to you without painting: check a layout that way first.
+    To correct a painting, call again with `of` (its name) and `fix`: a plain line to each correction,
+    saying what is wrong and how it should be. The plan goes along again. Each painting costs about what a
+    map_art does and takes up to a minute. size: 2K (the default), 1K or 4K. Leave model and prompt empty
+    (prompt replaces the engine's whole request to the painter, for trying other wording).
+    You get facts, then pictures only you can see: the painting as it came, then the plan's part of it
+    with the squares ruled and lettered and your shapes outlined and numbered over the paint. The DM sees
+    nothing until you give them a link."""
+    return _show(engine.paint_map, title, plan, scene, style, notes, of, fix, size, model, prompt, plan_only)
+
+
+@mcp.tool()
+def map_proof(name: str = "", crop: list[float] | None = None, grid: bool = True, outlines: bool = True,
+              width: int = 1024) -> list[str | Picture]:
+    """NOT FOR PLAY. Look again at a table map painted with paint_map, without painting anything: the plan's
+    part of the painting with the squares ruled and lettered and the plan's shapes outlined and numbered.
+    name: the painting's name, or its link. crop: [x, y, w, h] in squares, to see a few squares larger.
+    grid=false and outlines=false show the paint alone. With no name, lists the table maps kept on the
+    engine, newest first."""
+    return _show(engine.map_proof, name, crop, grid, outlines, width)
+
+
+@mcp.tool()
+def finish_map(name: str, px_per_square: int = 0) -> list[str | Picture]:
+    """NOT FOR PLAY. Make the files for the table from a paint_map painting you have checked: the plan's
+    part of it, cut out and sized so that every square is the same whole number of pixels, once clean (for
+    a virtual tabletop, which rules its own grid) and once with the squares ruled (to show or print).
+    px_per_square: 0 keeps the painting's own size; 70, 100 or 140 suit most virtual tabletops. Returns both
+    links, and the ruled map for you to look at. Finishing a map again replaces its earlier files."""
+    return _show(engine.finish_map, name, px_per_square)
 
 
 @mcp.tool()
@@ -796,8 +863,12 @@ class KeyGate:
             return await _upload(scope, receive, send)
         if scope["path"].startswith("/art/"):             # a map's painting, at an address nobody can guess
             name = scope["path"][5:]
+            if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
+                return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
             path = os.path.join(engine.ART_DIR, name)
-            if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name) or not os.path.isfile(path):
+            if not os.path.isfile(path):                     # or a table map's finished sheet, kept apart
+                path = os.path.join(engine.MAP_DIR, name)
+            if not os.path.isfile(path):
                 return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
             return await FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable",
                                                      "Access-Control-Allow-Origin": "*"})(scope, receive, send)
