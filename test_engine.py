@@ -1774,6 +1774,14 @@ forgets.append((4, 4, 4.5, 4.5, tuple(v + 45 for v in floor)))                  
 assert g.enlarge_map(first)[0]["changed"] == lost["changed"]
 forgets[-1] = (4, 4, 4.5, 4.5, (250, 250, 250))                                       # but not half a square that has gone
 assert [c["squares"] for c in g.enlarge_map(first)[0]["changed"]] == ["I3-J4", "E5-E5"]
+forgets[-1] = (4, 1.5, 6, 3, tuple(v + 22 for v in floor))                            # a broad patch a shade off is a place too:
+relaid_floor = g.enlarge_map(first)[0]                                                # a floor laid in another stone
+assert [c["squares"] for c in relaid_floor["changed"]] == ["I3-J4", "E2-F3"], relaid_floor["changed"]
+assert relaid_floor["changed"][1]["only"] == [3.5, 1.0, 3.0, 2.5] and "warning" not in relaid_floor
+forgets[-1] = (1.5, 5.5, 6.5, 6.5, tuple(v + 22 for v in floor))                      # a band one square wide is not: that is
+assert g.enlarge_map(first)[0]["changed"] == lost["changed"]                          # an edge painted a hair to one side
+forgets[-1] = (4, 2, 5, 3, tuple(v + 22 for v in floor))                              # and one square of it is not
+assert g.enlarge_map(first)[0]["changed"] == lost["changed"]
 forgets.clear()
 moved = dict(crypt, shapes=[dict(s, rect=[3, 2, 1, 2]) if s["name"] == "Stone coffin" else s for s in crypt["shapes"]])
 relaid, _ = g.enlarge_map(first, plan=moved)                                          # the plan brought into line with the painting

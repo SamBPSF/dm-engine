@@ -348,8 +348,10 @@ def enlarge_map(name: str, size: str = "4K", plan: dict | None = None, model: st
     squares and an `only` ([x, y, w, h]). Look at each place in both paintings (map_proof, crop: its `only`).
     Where something has gone, changed or been added, put the small painting's own paint back: paint_map
     with of: the larger painting, take: the small one, and only: those boxes, all in one call. That is free
-    and exact, if a little softer than the paint round it. An empty `changed` means nothing was found. You
-    get the facts, the larger painting as it came, and its proof with those places boxed in orange."""
+    and exact, if a little softer than the paint round it. An empty `changed` means nothing was found. A
+    surface repainted in another texture of much the same colour (pebbles where packed sand was) does not
+    show there, so look the whole painting over once as well. You get the facts, the larger painting as it
+    came, and its proof with those places boxed in orange."""
     return _show(engine.enlarge_map, name, size, plan, model, prompt)
 
 
