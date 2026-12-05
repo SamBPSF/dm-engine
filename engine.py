@@ -2973,8 +2973,11 @@ def _map_part(rec: dict, im, crop: list | None = None):
 def _map_changes(rec: dict, before, after) -> dict:
     """Where one painting of a map differs from another painting of it, to the half square: the places,
     strongest first, each as left, top, right, bottom in squares, how many there are, and the share of the map
-    that differs at all. Finer brushwork does not count: each half square is compared by its average colour,
-    and has to differ by far more than the two paintings differ everywhere."""
+    they cover. Finer brushwork does not count: each half square is compared by its average colour. A place
+    is half squares that touch and differ, and it counts in one of two ways. Either a few of them differ
+    by far more than the two paintings differ everywhere: a thing gone, a fire out. Or a broad patch of them
+    differs by less: a roof laid in another material, steam over a floor. A broad patch has to be more than
+    a line, so that an edge painted a hair to one side all along a wall is not a place."""
     from PIL import Image
     p = rec["plan"]
     w, h = p["width"] * 2, p["height"] * 2
@@ -2983,24 +2986,29 @@ def _map_changes(rec: dict, before, after) -> dict:
     far = {(x, y): sum(abs(i - j) for i, j in zip(a[x, y], b[x, y])) / 3 for y in range(h) for x in range(w)}
     usual = sorted(far.values())[len(far) // 2]
     bar = min(60.0, max(28.0, 6 * usual))                          # well clear of what repainting does to a colour
-    hot = {k for k, v in far.items() if v >= bar}
-    places, left = [], set(hot)
+    low = 0.65 * bar                                               # what a whole surface repainted differs by
+    round_about = [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
+    places, covered, left = [], 0, {k for k, v in far.items() if v >= low}
     while left:                                                    # half squares that touch are one place
-        cells, stack = [], [left.pop()]
+        cells, stack = set(), [left.pop()]
         while stack:
             cx, cy = stack.pop()
-            cells.append((cx, cy))
-            for n in [(cx + i, cy + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]:
+            cells.add((cx, cy))
+            for n in [(cx + i, cy + j) for i, j in round_about]:
                 if n in left:
                     left.discard(n)
                     stack.append(n)
-        if len(cells) < 3 and max(far[k] for k in cells) < 2.5 * bar:   # a flicker in the corner of one square
+        strong = [far[k] for k in cells if far[k] >= bar]
+        marked = len(strong) >= 3 or (strong and max(strong) >= 2.5 * bar)   # not a flicker in one corner
+        broad = len(cells) >= 12 and any(all((x + i, y + j) in cells for i, j in round_about) for x, y in cells)
+        if not (marked or broad):
             continue
+        covered += len(cells)
         places.append((sum(far[k] for k in cells),
                        [min(x for x, _ in cells) / 2, min(y for _, y in cells) / 2,
                         (max(x for x, _ in cells) + 1) / 2, (max(y for _, y in cells) + 1) / 2]))
     places.sort(reverse=True)
-    return {"places": [box for _, box in places[:8]], "count": len(places), "share": len(hot) / len(far)}
+    return {"places": [box for _, box in places[:8]], "count": len(places), "share": covered / len(far)}
 
 
 def _map_look(rec: dict, data: bytes, width: int = 1024, grid: bool = True, outlines: bool = True,
