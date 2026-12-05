@@ -285,8 +285,10 @@ def paint_map(title: str = "", plan: dict | None = None, scene: str = "", style:
     road; walled: 0.5 puts a wall that thick along its edge), void, wall (usually a line), door (a strip
     across its wall; call it an opening or an archway for a gap with no door in it), or thing (the default:
     whatever stands in the place). Optional: note (a few words for the painter), colour "#rrggbb", each:
-    true (a rect holding several of a thing, one to a square). Name each shape for what it is and is made
-    of ("Oak table", "Stone pillar"): the name colours it on the plan and tells the painter what to paint.
+    true (a rect holding several of a thing, one to a square), smooth: true (curves a poly or a line: a
+    pond from six points, a winding path from four). Name each shape for what it is and is made of ("Oak
+    table", "Stone pillar", "Dirt path"): the name colours it on the plan and tells the painter what to
+    paint. Four or more things of one name (the trees of a wood) are told to the painter in one line.
     Draw everything at its true size. The layers are fixed (floors, walls, doors, things), and within one
     the order is yours. A plan in one of the painter's picture shapes wastes nothing: 1:1, 5:4, 4:3, 3:2,
     16:9 or 21:9, or those turned upright (21x14, 24x16, 30x20, 20x15, 32x18, 20x20).

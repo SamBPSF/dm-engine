@@ -1674,13 +1674,15 @@ _MATERIALS = (  # (colour, words for the material itself, words for things usual
      "briars thorn thorns roots reeds foliage thicket ivy moss flowers orchard crops fern ferns copse mushroom "
      "mushrooms fungus"),
     ((104, 82, 56), "muddy earthen",
-     "mud dirt earth mound mounds sand grave graves soil dung hay straw haystack compost burrow trench ditch heap"),
+     "mud dirt earth mound mounds sand grave graves soil dung hay straw haystack compost burrow trench ditch heap "
+     "path paths trail trails track road roads"),
     ((208, 220, 226), "icy frozen", "ice snow snowdrift frost glacier icicles"),
     ((206, 196, 170), "", "bone bones skull skulls ossuary skeleton skeletons remains carcass"),
     ((148, 176, 186), "glass crystal", "window windows mirror mirrors crystals vial vials bottles"),
     ((196, 182, 146), "", "book books scroll scrolls paper papers parchment documents ledger ledgers letters"),
     ((210, 210, 205), "", "web webs cobweb cobwebs"),
 )
+_PLANT, _WATER = (62, 88, 50), (58, 92, 108)
 _KIND_MATERIAL = {"wall": (84, 81, 77), "cover": (112, 78, 48), "hazard": (40, 30, 26), "exit": (92, 64, 40),
                   "other": (150, 140, 120)}
 
@@ -1689,6 +1691,9 @@ def _material_of(name: str) -> tuple[int, int, int] | None:
     """The colour of whatever some words name: a material they mention ("Stone coffin"), else what the last
     thing they name is usually made of ("Lot tables"), else nothing."""
     words = re.findall(r"[a-z]+", str(name).lower())
+    things = [(w, colour) for w in words for colour, _, of in _MATERIALS if w in of.split()]
+    if things and things[-1][1] == _PLANT:                 # a living plant is green whatever timber it would
+        return _PLANT                                      # make: "Oak tree" is a tree, "Oak table" is oak
     for colour, made, _ in _MATERIALS:
         if any(w in made.split() for w in words):
             return colour
@@ -2306,7 +2311,7 @@ PLAN_HELP = ("plan: {width, height (whole 5 ft squares), ground (what the open f
              "shape: {name, kind, and one of rect [x, y, w, h], circle [cx, cy, r], oval [x, y, w, h], "
              "poly [[x, y], ...], line [[x, y], ...] with `wide`}. Places and sizes are in squares from the "
              "top left and need not be whole numbers. kind: floor (an area of ground; walled: 0.4 puts a wall "
-             "that thick round it), void, wall, door, or thing (the default).")
+             "that thick round it), void, wall, door, or thing (the default). smooth: true curves a poly or a line.")
 
 
 def _num(v: float) -> str:
@@ -2315,8 +2320,26 @@ def _num(v: float) -> str:
     return str(int(v)) if v == int(v) else str(v)
 
 
+def _so_many(v: float) -> str:
+    """So many squares, in words: "1 square", "2.5 squares"."""
+    return _num(v) + (" square" if _num(v) == "1" else " squares")
+
+
 def _mix(a: tuple, b: tuple, t: float) -> tuple[int, int, int]:
     return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
+def _smoothed(pts: list, closed: bool, rounds: int = 3) -> list:
+    """A run of points with its corners cut off, again and again, until it curves: a pond's bank from six
+    points, a winding path from four. An open run keeps its two ends."""
+    for _ in range(rounds):
+        out, n = [], len(pts)
+        for i in range(n if closed else n - 1):
+            (x0, y0), (x1, y1) = pts[i], pts[(i + 1) % n]
+            out.append([0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1])
+            out.append([0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1])
+        pts = out if closed else [list(pts[0])] + out + [list(pts[-1])]
+    return [[round(x, 3), round(y, 3)] for x, y in pts]
 
 
 def _plan_check(plan: Any) -> dict:
@@ -2372,6 +2395,8 @@ def _plan_check(plan: Any) -> dict:
         kind = str(s.get("kind") or "thing").strip().lower()
         if kind not in _PLAN_KINDS:
             raise GameError(f"Shape {i} ({name}): kind is one of {', '.join(_PLAN_KINDS)}.")
+        if s.get("smooth") and form in ("poly", "line") and len(at) <= 60:
+            at = _smoothed(at, form == "poly")
         out: dict[str, Any] = {"n": i, "name": name, "kind": kind, "form": form, "at": at}
         try:
             if form == "line":
@@ -2441,7 +2466,7 @@ def _plan_colours(p: dict) -> dict[int, tuple]:
         if s["kind"] == "void":
             c = own or _PLAN_VOID
         elif s["kind"] == "floor":
-            c = own or (_mix(made, _PLAN_PALE, 0.55) if made else ground)
+            c = own or (_mix(made, _PLAN_PALE, 0.25 if made == _WATER else 0.55) if made else ground)
         elif s["kind"] == "wall":
             c = own or (_mix(made, (0, 0, 0), 0.45) if made and made != _MATERIALS[1][0] else _PLAN_WALL)
         else:
@@ -2596,18 +2621,18 @@ def _plan_legend(p: dict) -> list[dict]:
                     f"a {_num(fw)}-by-{_num(fh)} strip" if max(fw, fh) >= 3 * min(fw, fh) else
                     f"a {_num(fw)}-by-{_num(fh)} block")
         elif f == "circle":
-            form = f"a circle {_num(fw)} square{'' if _num(fw) == '1' else 's'} across"
+            form = f"a circle {_so_many(fw)} across"
         elif f == "oval":
-            form = f"an oval {_num(fw)} squares wide and {_num(fh)} deep"
+            form = f"an oval {_so_many(fw)} wide and {_num(fh)} deep"
         elif f == "poly":
-            form = f"an irregular shape about {_num(fw)} squares wide and {_num(fh)} deep"
+            form = f"an irregular shape about {_so_many(fw)} wide and {_num(fh)} deep"
         else:
             a = s["at"]
             dx, dy = abs(a[-1][0] - a[0][0]), abs(a[-1][1] - a[0][1])
             run = ("winds" if len(a) > 2 and min(fw, fh) > 2 * s["wide"] + 1 else
                    "runs left to right" if dx >= 3 * dy else "runs top to bottom" if dy >= 3 * dx else
                    "runs on a slant")
-            form = f"a band {_num(s['wide'])} squares wide that {run},"
+            form = f"a band {_so_many(s['wide'])} wide that {run},"
         line = f"{s['name']}: {form} {_plan_where(box, w, h)}"
         if s.get("each"):
             line += f", one in each of its {max(1, int(round(fw))) * max(1, int(round(fh)))} squares"
@@ -2616,6 +2641,48 @@ def _plan_legend(p: dict) -> list[dict]:
         out.append({"n": s["n"], "name": s["name"], "kind": s["kind"], "line": line,
                     "squares": _label(max(0, min(w - 1, int(x0 + 0.01))), max(0, min(h - 1, int(y0 + 0.01)))) + "-"
                     + _label(max(0, min(w - 1, int(x1 - 0.01))), max(0, min(h - 1, int(y1 - 0.01))))})
+    return out
+
+
+def _from_above(p: dict) -> str:
+    """What seeing a thing from straight above means, said with things of the kinds the plan holds: a room's
+    furniture, the open air's trees and water, or both."""
+    made = {_material_of(s["name"]) for s in p["shapes"]} | {_material_of(p["ground"])}
+    indoors = p["base"] == "void" or any(s["kind"] in ("wall", "door", "void") or s.get("walled") for s in p["shapes"])
+    outdoors = bool(made & {_PLANT, _WATER})
+    said = []
+    if indoors or not outdoors:
+        said.append("A table is its tabletop, a chair is a small square seat, a pillar is a circle, a wall is the "
+                    "flat top of the wall, a door is a narrow strip of planks across its doorway, a staircase is a "
+                    "row of steps.")
+    if outdoors:
+        said.append("A tree is a round crown of leaves with no trunk showing, a bush is a smaller one, a boulder "
+                    "is its rounded top, a fallen log lies flat, water is a flat sheet with no horizon, and a path "
+                    "is bare trodden earth.")
+    return " ".join(said)
+
+
+def _legend_things(p: dict, legend: list[dict]) -> list[str]:
+    """The things on a plan as the painter is told of them: one by one, except that four or more of the same
+    name (the trees of a wood, the graves of a churchyard) are told in one line, since the plan itself shows
+    where each one is."""
+    shape = {s["n"]: s for s in p["shapes"]}
+    groups: dict[str, list[dict]] = {}
+    for e in legend:
+        if e["kind"] == "thing":
+            groups.setdefault(e["name"], []).append(e)
+    out = []
+    for name, group in groups.items():
+        if len(group) < 4:
+            out += [e["line"] for e in group]
+            continue
+        boxes = [_shape_box(shape[e["n"]]) for e in group]
+        across = sorted(max(b[2] - b[0], b[3] - b[1]) for b in boxes)
+        size = (f"{_num(across[0])} to {_so_many(across[-1])} across" if _num(across[0]) != _num(across[-1])
+                else f"{_so_many(across[0])} across")
+        form = "a circle" if all(shape[e["n"]]["form"] == "circle" for e in group) else "a shape"
+        out.append(f"{name}: {len(group)} of them, each {form} {size}, every one exactly where the plan shows it "
+                   "and no others")
     return out
 
 
@@ -2631,6 +2698,7 @@ def _table_map_prompt(p: dict, c: dict, scene: str, style: str = "", notes: str 
     w, h = p["width"], p["height"]
     legend = _plan_legend(p)
     said = {k: [e["line"] for e in legend if e["kind"] == k] for k in _PLAN_KINDS}
+    said["thing"] = _legend_things(p, legend)
     walls = bool(said["wall"]) or any(s.get("walled") for s in p["shapes"])
     margin = ""
     if c["ox"] > 0.01 or c["oy"] > 0.01:
@@ -2641,9 +2709,7 @@ def _table_map_prompt(p: dict, c: dict, scene: str, style: str = "", notes: str 
     ground = p["ground"] or "the floor of the place"
     text = ("Restyle the attached floor plan as a hand-painted battle map for a tabletop roleplaying game. "
             "It is seen straight down from above, like an architect's floor plan, with no perspective at all: "
-            "every object shows only its top. A table is its tabletop, a chair is a small square seat, a "
-            "pillar is a circle, a tree is a round crown of leaves, a wall is the flat top of the wall, a door "
-            "is a narrow strip of planks across its doorway, a staircase is a row of steps. Nothing is drawn "
+            "every object shows only its top. " + _from_above(p) + " Nothing is drawn "
             "from the side, nothing stands up out of the picture, and nothing reaches beyond its own shape on "
             "the plan: not a base, a step, a platform, a curtain or a shadow. "
             "Keep the composition exactly as it is: every shape stays where it is, at its size and outline, "
@@ -2664,14 +2730,17 @@ def _table_map_prompt(p: dict, c: dict, scene: str, style: str = "", notes: str 
     if said["door"]:
         text += "Doors and openings, each exactly where the plan has it: " + "; ".join(said["door"]) + ". "
     if said["thing"]:
-        text += ("Each of these is one thing, painted to fill its shape, and where the plan splits a block "
-                 "into small squares it is several of a thing, one in each small square, in neat rows: "
-                 + "; ".join(said["thing"]) + ". ")
+        rows = ("" if not any(s.get("each") for s in p["shapes"]) else
+                ", and where the plan splits a block into small squares it is several of a thing, one in each "
+                "small square, in neat rows")
+        text += f"Each of these is one thing, painted to fill its shape{rows}: " + "; ".join(said["thing"]) + ". "
     text += ("The plan's flat colours only hint at what each thing is made of: paint every surface with real "
              "texture and leave no flat coloured patches. "
-             f"Everything the plan leaves open is {ground}: paint it as one continuous surface with nothing on "
-             "it. Paint exactly what the plan shows and no more: every part it leaves bare stays bare, even "
-             "where the place would look more balanced or more symmetrical with something there. "
+             f"Everything the plan leaves open is {ground}: paint it as one continuous surface. The small "
+             "texture of the ground itself belongs there (cracks, stains, tufts, fallen leaves), but nothing "
+             "stands on it that the plan does not show. Paint exactly what the plan shows and no more: every "
+             "part it leaves bare stays bare, even where the place would look more balanced or more "
+             "symmetrical with something there. "
              "Light the whole map evenly from straight above, bright enough to read every part of it; shadows "
              "are soft and short and lie directly under things, never to one side. "
              f"The place: {' '.join(str(scene).split())[:500] or 'the place its contents suggest'}. "

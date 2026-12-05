@@ -1496,6 +1496,40 @@ padded = g._plan_check({"width": 20, "height": 14, "ground": "trampled grass", "
 words = g._table_map_prompt(padded, g._plan_canvas(20, 14), "a clearing", "ink and watercolour", "Frost on the grass.")
 assert "does not fill the picture: a plain margin 0.5 squares wide lies left and right" in words and "solid rock" not in words
 assert "Everything the plan leaves open is trampled grass" in words and "Style: ink and watercolour." in words and "Frost on the grass." in words
+# out of doors: a living plant is green whatever timber it would make, paths are earth, and a few points make a curve
+plant, earth = g._PLANT, g._MATERIALS[8][0]
+assert g._material_of("Oak tree") == plant and g._material_of("Pine trees") == plant and g._material_of("Oak table") == wood
+assert g._material_of("Wooden garden gate") == wood and g._material_of("Dirt path") == earth and g._material_of("Narrow trail") == earth
+assert g._material_of("Pond") == g._MATERIALS[3][0] and g._material_of("Mossy boulder") == stone and g._material_of("Thing") is None
+bank = g._smoothed([[0, 0], [4, 0], [4, 4], [0, 4]], True)
+run = g._smoothed([[0, 0], [4, 0], [4, 4]], False)
+assert len(bank) == 32 and all(0 <= x <= 4 and 0 <= y <= 4 for x, y in bank) and [0, 0] not in bank    # its corners are gone
+assert run[0] == [0, 0] and run[-1] == [4, 4] and [4, 0] not in run and len(run) > 12                 # an open run keeps its ends
+wood_plan = {"width": 12, "height": 8, "ground": "grass and fallen leaves", "shapes":
+             [{"name": "Dirt path", "kind": "floor", "line": [[-1, 4], [5, 3], [13, 5]], "wide": 1.5, "smooth": True},
+              {"name": "Pond", "kind": "floor", "poly": [[7, 5.5], [10, 5.5], [10, 7.5], [7, 7.5]], "smooth": True}]
+             + [{"name": "Oak tree", "circle": [1.5 + 2.5 * i, 1.2, 0.5 + 0.1 * i]} for i in range(4)]
+             + [{"name": "Mossy boulder", "circle": [2, 6.5, 0.5]}]}
+grove = g._plan_check(wood_plan)
+assert len(grove["shapes"][0]["at"]) > 12 and len(grove["shapes"][1]["at"]) == 32
+words = g._table_map_prompt(grove, g._plan_canvas(12, 8), "a wood at dusk")
+assert "Oak tree: 4 of them, each a circle 1 to 1.5 squares across, every one exactly where the plan shows it and no others" in words
+assert words.count("Oak tree:") == 1 and "Mossy boulder: a single square" not in words and "Mossy boulder: a circle 1 square across" in words
+assert "Dirt path: a band 1.5 squares wide that runs left to right," in words and "Pond: an irregular shape" in words
+assert "The dark bands are walls" not in words and "solid rock" not in words and "is grass and fallen leaves" in words
+assert "A tree is a round crown of leaves" in words and "A table is its tabletop" not in words and "in neat rows" not in words
+both = g._table_map_prompt(checked, canvas, "a damp crypt")                           # a crypt with a stream through it
+assert "A table is its tabletop" in both and "water is a flat sheet" in both and "in neat rows" in both
+cell = g._plan_check({"width": 12, "height": 8, "base": "void", "shapes": [
+    {"name": "Cell floor", "kind": "floor", "rect": [1, 1, 10, 6], "walled": 0.5}, {"name": "Oak table", "rect": [4, 3, 2, 1]}]})
+indoor = g._table_map_prompt(cell, canvas, "a bare cell")
+assert "A table is its tabletop" in indoor and "A tree is a round crown" not in indoor and "in neat rows" not in indoor
+seen = Image.open(io.BytesIO(g._plan_picture(grove)[0])).convert("RGB")
+grass = g._ground_colour("grass and fallen leaves")
+tone = lambda x, y: seen.getpixel((int(x * 96), int(y * 96)))  # noqa: E731
+assert tone(0.3, 7.5) == grass and tone(5, 3.2) == g._mix(earth, g._PLAN_PALE, 0.55)                  # open ground, and the path across it
+assert tone(8.5, 6.5) == g._mix(g._WATER, g._PLAN_PALE, 0.25) and tone(7.05, 5.55) == grass          # the pond, its corner rounded off
+assert tone(1.5, 1.2) == plant and tone(2, 6.5) == stone
 # the painter is asked through one stand-in, which "paints" the plan it was handed at twice the size
 asked = []
 
