@@ -3582,12 +3582,19 @@ def save_card(campaign: str, name: str, card: dict) -> dict:
     return c
 
 
+# A card was once loaded before every line a character spoke, which put a pause in front of most replies.
+# It only changes through the Narrator's own calls, so one load lasts for as long as it stays in view.
+CARD_REUSE = ("This card stays as shown unless you change it yourself. While you can still see it here, do "
+              "not load it again this session. Load it again only if it is no longer in view.")
+
+
 def get_card(campaign: str, name: str) -> dict:
     c = _get(campaign, "card", _slug(name))
     if c is None:
         known = ", ".join(v["name"] for v in _all(campaign, "card").values()) or "none yet"
         raise GameError(f"No card for '{name}'. Known: {known}. Create one with save_card before voicing them.")
-    out = {**c, "instruction": "Play the want, the voice and the secret. Never state the secret outright."}
+    out = {**c, "instruction": "Play the want, the voice and the secret. Never state the secret outright.",
+           "reuse": CARD_REUSE}
     faction = _faction_of(campaign, c)
     if faction:
         out["faction_standing"] = {"faction": faction["name"], "attitude": faction["attitude"],
@@ -4390,6 +4397,8 @@ def lore_search(name: str, query: str, book: str = "", limit: int = 5) -> dict:
                              "win over the books where they differ. If a book was written for another edition "
                              "of the game, take its story, people and places but not its numbers: build "
                              "creatures from the rules reference (monster_import) or fresh at this game's scale.")
+        out["reuse"] = ("These passages will not change. While you can still see them here, build on them: do "
+                        "not search the same subject again.")
     else:
         out["note"] = ("Nothing on the shelf matches. Try a name or a different word. If the books do not "
                        "cover it, decide it yourself in keeping with what they do say.")

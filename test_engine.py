@@ -152,11 +152,14 @@ assert g.resolve_check(C4, 12)["success"]
 g.save_card(C4, "Mother Hesk", {"want": "Her son back from the mine", "voice": "Dry, exact, never raises it",
                                  "secret": "She sold the map", "attitude": "wary"})
 assert g.get_card(C4, "mother hesk")["secret"] == "She sold the map"
+assert "do not load it again" in g.get_card(C4, "Mother Hesk")["reuse"]         # one load lasts while in view
 a = g.adjust_attitude(C4, "Mother Hesk", 2, "Vilik brought word of her son")
 assert a["attitude"] == "warm" and len(a["remembers"]) == 1
 assert g.adjust_attitude(C4, "Mother Hesk", -9, "Vilik lied to her")["attitude"] == "hostile"
 start = g.session_start(C4)
 assert start["cast"][0]["name"] == "Mother Hesk" and "Narrator's playbook" in start["playbook"]
+rules = " ".join(start["playbook"].split())                                     # lookups are made once, not per reply
+assert "Load each card once a session" in rules and "One search per subject is enough" in rules
 
 # setting notes are per campaign and come back at session start
 assert "None saved" in g.session_start("fresh")["setting_notes"]
@@ -658,6 +661,7 @@ r = g.lore_add("Ravenloft", "House Notes", notes)
 assert r["shelf"] == "ravenloft" and r["passages"] >= 3
 hits = g.lore_search(CC, "Who is Madam Eva and what is the Tarokka deck?")
 assert hits["results"][0]["where"] == "The Vistani" and "fortunes" in hits["results"][0]["text"]
+assert "do not search the same subject again" in hits["reuse"]                  # a subject is looked up once
 assert g.open_sealed(CC, "search: burgomaster")["results"][0]["where"] == "Barovia"
 assert g.lore_search(CC, "zeppelin")["results"] == [] 
 assert g.session_start(CC)["lore_shelf"]["books"] == ["House Notes"]

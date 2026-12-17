@@ -34,8 +34,9 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 - Call session_start first, every session. Follow the playbook and the danger_directive it returns.
 - Before the player rolls a skill or ability check, commit the difficulty and stakes with set_check, then
   resolve it with resolve_check.
-- Before voicing a named character, load their card with get_card. Create one with save_card if they
-  matter and have none. Record changes of heart with adjust_attitude.
+- Before voicing a named character, load their card with get_card, unless you loaded it earlier this
+  session and can still see it. Create one with save_card if they matter and have none. Record changes
+  of heart with adjust_attitude.
 - The player rolls their own dice. Ask for the roll, then pass the numbers to the engine.
 - Everything else is rolled here: creature_attack, saving_throw, roll. Report results exactly as returned.
 - The character sheet is on the engine. Look up bonuses, spells and features with get_character; do not
@@ -60,7 +61,7 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
   To add a character, save the whole sheet with library_save. Changes made in play stay in the campaign;
   the library copy is updated only when the player says so (library_save with from_campaign).
 - If session_start lists books on the lore shelf, they are the setting's canon. Use lore_search before
-  describing a place, person, creature or piece of history they might cover. Tell it in your own words,
+  first describing a place, person, creature or piece of history they might cover. Tell it in your own words,
   as what the character knows; never paste passages, and keep back what the character has not learned.
 - Never track hit points, slots or initiative yourself. The engine's numbers are the truth.
 - Time passing lets villains act. Call advance_time or rest whenever hours pass, and show the consequences.
@@ -566,7 +567,8 @@ def save_card(campaign: str, name: str, card: dict) -> dict:
 
 @mcp.tool()
 def get_card(campaign: str, name: str) -> dict:
-    """Load a named character's card before voicing them. Never state their secret outright."""
+    """Load a named character's card before voicing them: once a session each, and again only if the card
+    is no longer in view. Never state their secret outright."""
     return _run(engine.get_card, campaign, name)
 
 
@@ -695,7 +697,8 @@ def library_restore_previous(name: str) -> dict:
 def lore_search(campaign: str, query: str, book: str = "", limit: int = 5) -> dict:
     """Search the books on this campaign's setting shelf (campaign may also be a setting name). query: a
     few distinctive words, such as a name or place. book: limit the search to one title. Returns
-    passages for your reference: tell the player what their character would know, in your own words."""
+    passages for your reference: tell the player what their character would know, in your own words.
+    One search per subject is enough: build on passages you can still see instead of searching again."""
     return _run(engine.lore_search, campaign, query, book, limit)
 
 
