@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Listen</title>
+<style>
+:root{color-scheme:dark;--bg:#1d1412;--fg:#f4e6cc;--mute:#b9a288;--gold:#f0b95a;--card:#2c1e1a;--line:#5a4034}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.5 Georgia,"Times New Roman",serif;padding-bottom:120px}
+main{max-width:640px;margin:0 auto;padding:22px 18px}
+h1{font-size:34px;line-height:1.1;font-weight:400;margin:0 0 4px}
+#note{color:var(--mute);font-size:16px;margin:0 0 16px;overflow-wrap:anywhere}
+#takes{display:flex;gap:8px;margin:0 0 18px}
+#takes:has(button:only-child){display:none}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:48px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#takes button{flex:1}
+#takes button[aria-pressed=true]{background:var(--gold);color:#2a1a0c;border-color:var(--gold)}
+ol{list-style:none;margin:0;padding:0}
+.line{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;border-radius:0;padding:9px 0 9px 14px;opacity:.72}
+.line b{display:block;font-weight:400;font-size:15px;color:var(--gold)}
+.line.now{opacity:1;border-left-color:var(--gold);background:var(--card)}
+.line.wait{opacity:.38}
+.line.said b,.line.said{color:var(--fg)}.line.said{font-style:italic;cursor:default}
+.line i{display:block;font-size:15px;color:#ffb39c}
+footer{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px 18px calc(12px + env(safe-area-inset-bottom))}
+#play{display:block;width:100%;max-width:604px;margin:0 auto;min-height:56px;font-size:20px;background:var(--gold);color:#2a1a0c;border-color:var(--gold)}
+#play:disabled{opacity:.55}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">Setting the scene…</h1>
+<p id="note" aria-live="polite"></p>
+<div id="takes" role="group" aria-label="Voice service"></div>
+<ol id="lines"></ol>
+</main>
+<footer><button id="play" disabled>Play</button></footer>
+<audio id="sound" preload="auto"></audio>
+<script>
+const $=i=>document.getElementById(i),sound=$('sound');
+let scene=null,take='',at=0,playing=false,waiting=false,heard=false,ahead=null;
+const mine=()=>scene.takes[take],line=i=>mine().lines[i]||{},due=l=>!l.file&&!l.error&&!l.said;
+
+function draw(){
+  $('title').textContent=scene.title;document.title=scene.title;
+  $('takes').replaceChildren(...Object.entries(scene.takes).map(([k,t])=>{const b=document.createElement('button');b.textContent=t.name;b.setAttribute('aria-pressed',k===take);b.onclick=()=>{if(k===take)return;const on=playing;sound.pause();playing=false;take=k;draw();if(on)go(at)};return b}));
+  for(let i=$('lines').children.length;i<scene.lines.length;i++){const l=scene.lines[i],li=document.createElement('li'),b=document.createElement('button'),w=document.createElement('b'),t=document.createElement('span'),e=document.createElement('i');b.className=l.said?'line said':'line';b.disabled=!!l.said;w.textContent=l.who;t.textContent=l.text;b.append(w,t,e);b.onclick=()=>go(i);li.append(b);$('lines').append(li)}
+  [...$('lines').children].forEach((li,i)=>{const b=li.firstChild,l=line(i);b.classList.toggle('now',i===at&&(playing||waiting));b.classList.toggle('wait',due(l));b.lastChild.textContent=l.error||''});
+  const t=mine(),made=t.lines.filter(l=>l.file).length,left=t.lines.filter(due).length,notes=[...new Set(t.lines.map(l=>l.note).filter(Boolean))];
+  let last=0;scene.lines.forEach((l,i)=>{if(l.said)last=i+1});
+  const first=t.lines.slice(last).find(l=>l.file);
+  let n=!made?(left?'Creating the voices. This only happens once.':'This could not be performed.'):left?`${left} ${left===1?'line':'lines'} still being made.`:heard?'Go back to the chat and say what you do.':first?`The first line was ready in ${first.seconds} seconds.`:'';
+  $('note').textContent=[n,...notes].filter(Boolean).join(' ');
+  $('play').disabled=!made||heard;$('play').textContent=heard?'Your turn':waiting?'Waiting for the next line…':playing?'Pause':at?'Continue':'Play';
+}
+function stop(){playing=waiting=false;sound.pause()}
+function go(i){
+  heard=false;while(i<scene.lines.length&&!line(i).file&&!due(line(i)))i++;
+  if(i>=scene.lines.length){stop();at=i;heard=true;draw();$('lines').lastChild.scrollIntoView({block:'end'});return}
+  at=i;const l=line(i);
+  if(due(l)){playing=false;waiting=true;draw();return}
+  waiting=false;playing=true;sound.src='/voice/'+l.file;sound.play().catch(e=>{if(e.name==='NotAllowedError'){playing=false;draw()}});draw();
+  $('lines').children[i].scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  const next=line(i+1);if(next.file){ahead=new Audio();ahead.preload='auto';ahead.src='/voice/'+next.file}
+}
+sound.onended=()=>{const i=at+1;setTimeout(()=>playing&&go(i),260)};
+sound.onerror=()=>{if(playing)go(at+1)};
+$('play').onclick=()=>{if(playing||waiting){stop();draw()}else if(sound.src&&sound.currentTime&&!sound.ended&&sound.src.endsWith(line(at).file)){playing=true;sound.play();draw()}else go(at)};
+
+let timer=0;
+async function look(){
+  clearTimeout(timer);let busy=true;
+  try{
+    const r=await fetch(location.pathname.replace(/\/$/,'')+'/state',{cache:'no-store'});
+    if(r.status===404){stop();$('title').textContent='This scene is no longer here';$('play').disabled=true;return}
+    const had=scene?scene.lines.length:0;scene=await r.json();if(!take)take=Object.keys(scene.takes)[0];
+    /* the DM has answered: carry straight on if the player had heard everything up to here */
+    if(heard&&scene.lines.length>had)go(had);else if(waiting&&!due(line(at)))go(at);else draw();
+    busy=mine().lines.some(due);
+  }catch(e){}
+  timer=setTimeout(look,busy?700:1500);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)look()});
+look();
+</script>
+</body>
+</html>

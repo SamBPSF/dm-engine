@@ -11,7 +11,8 @@ narrating chat cannot fudge any of them.
 - `playbook.md`, `author.md`, `reviewer.md`, `setup.md`: the instructions the engine hands to the chat
   for running play, writing a campaign, reviewing a session and starting a new game.
 - `server.py`: exposes the engine to Claude as tools, locked behind a secret key.
-- `test_engine.py`: rule checks. Run `python test_engine.py`.
+- `voices.py`, `listen.html`, `voice_scene.json`: spoken scenes, the page that plays them, and a test scene.
+- `test_engine.py`, `test_voices.py`: checks. Run `python test_engine.py` and `python test_voices.py`.
 
 ## Deploy on Railway
 
@@ -53,6 +54,15 @@ painting: `paint_map` with `take` fills fenced patches with another painting's o
 nothing. `finish_map` makes the files: the map cut to its squares, every square the same whole number of
 pixels, once clean for a virtual tabletop and once with the grid ruled. These need `GEMINI_API_KEY`, and
 each painting counts toward `GEMINI_DAILY_IMAGES` like every other.
+
+## Voices (a test)
+
+Ask the DM chat to run the voice test. `voice_test` has a short scene performed by a narrator and three
+characters and gives you a private page that plays it. The scene stops
+on a cliffhanger: say what you do in the chat, and `voice_reply` has the same voices play what happens next on
+the open page. It uses `GEMINI_API_KEY`, and ElevenLabs as well if
+`ELEVENLABS_API_KEY` is set (allow that key text to speech and voice creation). `VOICE_DAILY_CHARACTERS` caps
+a day's speech, 40000 unless you change it.
 
 ## Characters
 

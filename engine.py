@@ -4507,13 +4507,15 @@ MISSING_TOOL = ("Claude can take a day to notice tools added to this engine. If 
 
 def _call_by_name(campaign: str, text: str) -> dict:
     import inspect
+    from voices import voice_reply, voice_test             # imported here: that file is built on this one
     reachable = {f.__name__: f for f in (
         concentrate, encounter_check, resolve_attack, set_condition, saving_throw, lore_search, lore_shelf,
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
         create_campaign, use_resource, character_library, library_save, library_retire,
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
         rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
-        illustrate, art_view, paint_map, enlarge_map, map_proof, finish_map)}
+        illustrate, art_view, paint_map, enlarge_map, map_proof, finish_map, voice_test,
+        voice_reply)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")

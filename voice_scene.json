@@ -1,0 +1,60 @@
+{
+  "title": "The Last Candle",
+  "note": "A stand-alone test scene. It belongs to no campaign and spoils nothing.",
+  "cast": {
+    "Narrator": {
+      "gender": "male",
+      "voice": "A man in his fifties with a low, close, unhurried storyteller's voice and a soft British accent. Dry and calm, like someone telling a true story by a fire. Never theatrical.",
+      "fallback": "Charon"
+    },
+    "Wenna": {
+      "gender": "female",
+      "voice": "An elven innkeeper who sounds about forty. A warm, slightly husky alto with a light Irish accent. Quick, wry and practical, and used to being obeyed in her own house.",
+      "fallback": "Sulafat"
+    },
+    "Pell": {
+      "gender": "male",
+      "voice": "A gravedigger in his seventies. A thin, cracked, breathy voice with a rural West Country English accent. Gentle and worn out, and always close to a tremble.",
+      "fallback": "Enceladus"
+    },
+    "The Candlewright": {
+      "gender": "male",
+      "voice": "An ancient, courteous creature. A very deep, dry, resonant voice, slow and perfectly articulated, with old-fashioned manners. Patient and almost kind. It never needs to raise its voice.",
+      "fallback": "Algenib"
+    }
+  },
+  "for_the_dm_only": [
+    "Secret. Never quote, summarise or hint at this outside what the characters say and do.",
+    "The truth: the Candlewright makes candles from the dead. Whoever burns one lends it their light: it can come in only where a candle it made is lit, and it sees by that flame. Blow the last candle out and it is blind and cannot take another step inside, but the wax already in the room keeps moving toward warmth, and everyone is in the dark with it. A candle or fire it did not make neither helps nor hinders it.",
+    "What it wants tonight: Tam Crewe's wedding ring. Pell took it from the box, meaning to give it to Tam's widow, and is ashamed. Without something the man loved, Tam's candle will not stay lit. It always keeps its word exactly as spoken, and it is proud of its work and fond of being asked about it.",
+    "Wenna's secret: she has bought its candles for three winters, knowing something was wrong, because they keep the marsh lights away from her door. The price was eleven names. She invited eleven guests tonight, then lost her nerve and has been letting the candles go out one by one. She likes the player and will put herself between them and harm, but she will not confess unless pressed or shamed.",
+    "Pell is no use in a fight and braver than he thinks. He will give up the ring if someone asks him kindly.",
+    "Ways through, none of them the right one: the dark, the ring, a bargain worded with care, a wound to its pride, naming the dead in the wax, or something the player thinks of. Violence works on the wax better than on the maker: it bleeds tallow, laughs politely and does not stop.",
+    "The player is a traveller. They have not said who they are: let them, and treat it as true. There is no character sheet. For a roll ask for a d20, plus 5 if it is something they would plainly be good at. 12 is fair, 15 is hard. A failure costs something and moves the scene.",
+    "It should run six to ten exchanges and then end for good: someone saved, lost or changed. Say each danger once and do not repeat it. Nobody bickers. Explain anything local in the same breath."
+  ],
+  "lines": [
+    {"who": "Narrator", "style": "quiet, unhurried, setting a scene", "tags": "", "text": "The Crooked Taper is the last inn before the marsh. Tonight it has eleven guests and one lit candle, and nobody has asked why."},
+    {"who": "Narrator", "style": "quiet, observant", "tags": "", "text": "Wenna Tarrow owns the place. She's an elf, sixty years behind this bar, and she's never let a customer see her frightened. She sets a cup in front of you. Her hand isn't steady."},
+    {"who": "Wenna", "style": "low and wry, hiding real fear", "tags": "[quietly]", "text": "That's on the house. Don't thank me, just sit where I can see you. And if that flame leans toward the door, you stop talking."},
+    {"who": "Narrator", "style": "quiet, matter of fact", "tags": "", "text": "The man beside you is Pell. He digs the graves here. He hasn't taken his eyes off the candle since sundown."},
+    {"who": "Pell", "style": "hoarse, distant, telling it for the first time", "tags": "[hoarse]", "text": "I buried Tam Crewe on Tuesday. The ferryman. Biggest man in the parish. Took six of us to carry him."},
+    {"who": "Wenna", "style": "gentle warning, fond of him", "tags": "[gently]", "text": "Pell. Drink your drink, love."},
+    {"who": "Pell", "style": "voice starting to shake", "tags": "[nervous]", "text": "Wednesday, the ground was wrong. So I dug him up, Wenna. I lifted that box on my own. One hand."},
+    {"who": "Pell", "style": "a horrified whisper", "tags": "[whispers]", "text": "There was nothing in it but wax."},
+    {"who": "Narrator", "style": "very quiet, a held breath", "tags": "[softly]", "text": "The flame leans toward the door."},
+    {"who": "Wenna", "style": "an urgent whisper", "tags": "[whispers]", "text": "Nobody move."},
+    {"who": "Narrator", "style": "slow, tense", "tags": "", "text": "Three knocks. Slow, and very polite."},
+    {"who": "The Candlewright", "style": "courteous, warm, in no hurry at all", "tags": "[calm]", "text": "Good evening. Do forgive the hour. I saw your light."},
+    {"who": "Wenna", "style": "flat and hard, covering fear", "tags": "[firmly]", "text": "We're closed."},
+    {"who": "The Candlewright", "style": "gently amused, patient", "tags": "[amused]", "text": "You have one candle left, Mistress Tarrow. I know, because I made it."},
+    {"who": "Narrator", "style": "slow, with rising dread", "tags": "", "text": "Something pale slides under the door and spreads across the boards. It's warm wax. It smells of honey, and then of pipe smoke."},
+    {"who": "Pell", "style": "breaking down, close to tears", "tags": "[crying]", "text": "That's Tam's pipe. Oh, gods. That's Tam."},
+    {"who": "The Candlewright", "style": "tender, sincere, and all the worse for it", "tags": "[tenderly]", "text": "He burns beautifully. Honest men do. But I haven't come about Tam. I've come for whoever dug him up."},
+    {"who": "Wenna", "style": "shouting a command across a room", "tags": "[shouting]", "text": "Cellar! All of you! Move!"},
+    {"who": "Narrator", "style": "fast, urgent, action", "tags": "[urgently]", "text": "Benches go over. Wenna clears the bar with a cleaver in her fist. Pell doesn't run. He can't. The wax has him by both boots, and it's climbing."},
+    {"who": "Pell", "style": "panicked, pleading", "tags": "[panicked]", "text": "It's got me! It's got my legs! Don't leave me with it!"},
+    {"who": "Narrator", "style": "suddenly quiet and slow", "tags": "[quietly]", "text": "The latch lifts by itself. And on the table in front of you, close enough to touch, the last candle is still burning."},
+    {"who": "The Candlewright", "style": "soft, polite, very close", "tags": "[softly]", "text": "Do leave it lit. I so dislike working in the dark."}
+  ]
+}

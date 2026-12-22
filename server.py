@@ -27,6 +27,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 import engine
+import voices
 
 DM_KEY = os.environ.get("DM_KEY", "")
 
@@ -93,7 +94,7 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 # copy goes stale: no caching of the list, and a version that changes whenever the code does.
 def _build_version() -> str:
     h = hashlib.sha256()
-    for name in ("server.py", "engine.py", "map_view.html"):
+    for name in ("server.py", "engine.py", "map_view.html", "voices.py"):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
             h.update(f.read())
     return "1." + h.hexdigest()[:10]
@@ -783,6 +784,25 @@ def author_set_clock(campaign: str, name: str, segments: int, steps: list[str],
 
 
 @mcp.tool()
+def voice_test(again: bool = False) -> dict:
+    """Start the voice test: a short scene performed aloud by a narrator and three characters, which the
+    player then continues in their own words. Only when the player asks for the voice test. Give them the
+    `link` it returns, a private page that plays the scene and stays open. Then run the scene as it says,
+    answering with voice_reply. It belongs to no campaign: do not call session_start for it. again=true has
+    the opening performed afresh."""
+    return _run(voices.voice_test, again)
+
+
+@mcp.tool()
+def voice_reply(lines: list[dict], player_said: str = "", cast: dict | None = None) -> dict:
+    """In the voice test only: speak the DM's next beat on the page the player has open. Call it each time
+    the player says what they do, before writing anything in the chat. lines: [{who, text, style}] in order,
+    the Narrator included; style is a few words on how the line is said. player_said: what they just said or
+    did. cast: {name: {voice, gender}} describes the sound of anyone who has not spoken before."""
+    return _run(voices.voice_reply, lines, player_said, cast)
+
+
+@mcp.tool()
 def recent_log(campaign: str, limit: int = 40) -> dict:
     """Recent engine events, for recaps and for the post-session review."""
     return _run(engine.recent_log, campaign, limit)
@@ -907,6 +927,19 @@ async def _upload(scope, receive, send):
             os.remove(path)
 
 
+async def _listen(scope, receive, send):
+    """The page that plays a spoken scene, at an address nobody can guess, and the list of lines it reads."""
+    quiet = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+    token, _, rest = scope["path"][len("/listen/"):].strip("/").partition("/")
+    found = voices.scene(token)
+    if found is None or rest not in ("", "state"):
+        return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
+    if rest == "state":
+        return await JSONResponse(found, headers=quiet)(scope, receive, send)
+    return await FileResponse(os.path.join(os.path.dirname(os.path.abspath(__file__)), "listen.html"),
+                              media_type="text/html", headers=quiet)(scope, receive, send)
+
+
 class KeyGate:
     """Reject every request that does not carry the secret key. '/' stays open as a health check."""
 
@@ -920,6 +953,16 @@ class KeyGate:
             return await PlainTextResponse("dm-engine ok")(scope, receive, send)
         if scope["path"].startswith("/upload/"):
             return await _upload(scope, receive, send)
+        if scope["path"].startswith("/listen/"):
+            return await _listen(scope, receive, send)
+        if scope["path"].startswith("/voice/"):           # one spoken line, at an address nobody can guess
+            name = scope["path"][7:]
+            path = os.path.join(voices.VOICE_DIR, name)
+            if not re.fullmatch(r"[0-9a-f]{32}\.(wav|mp3)", name) or not os.path.isfile(path):
+                return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
+            return await FileResponse(path, media_type="audio/wav" if name.endswith("wav") else "audio/mpeg",
+                                      headers={"Cache-Control": "private, max-age=31536000, immutable"})(
+                scope, receive, send)
         if scope["path"].startswith("/art/"):             # a map's painting, at an address nobody can guess
             name = scope["path"][5:]
             if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
