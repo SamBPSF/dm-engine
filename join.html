@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<meta property="og:title" content="You're invited to play">
+<meta property="og:title" content="__TITLE__">
+<!--open-->
 <meta property="og:description" content="Your own seat with an AI Dungeon Master, inside Claude.">
+<!--/open-->
 <link rel="icon" href="data:,">
-<title>You're invited to play</title>
+<title>__TITLE__</title>
 <style>
 :root{color-scheme:dark;--bg:#1d1412;--fg:#f4e6cc;--mute:#c9b397;--gold:#f0b95a;--ink:#2a1a0c;--card:#2c1e1a;--line:#5a4034}
 *{box-sizing:border-box}
@@ -32,15 +34,17 @@ ul{margin:0;padding:0 0 0 20px}
 ul li{margin:0 0 10px}
 footer{margin-top:30px;color:var(--mute);font-size:14px}
 footer a{color:inherit}
-[data-state=open] .closed,[data-state=closed] .open{display:none}
 </style>
 </head>
-<body data-state="__STATE__">
-<main class="closed">
+<body>
+<!--closed-->
+<main>
 <h1>This link has stopped working</h1>
 <p>It was cancelled or replaced. Ask the person who sent it for a new one. Your games are still saved.</p>
 </main>
-<main class="open">
+<!--/closed-->
+<!--open-->
+<main>
 <h1>__NAME__, you're invited to play</h1>
 <p>This is your own seat with an AI Dungeon Master, for solo adventures with the D&amp;D 5e rules. You play in a chat with Claude, and your games are kept apart from everyone else's.</p>
 <p class="need">You need a Claude account, and a computer to set it up. After that you can play on your phone.</p>
@@ -63,6 +67,7 @@ footer a{color:inherit}
 <h2>Good to know</h2>
 <ul>
 <li>Claude asks before it uses each part of the game for the first time. Choose <b>Allow always</b>, or it asks again for every roll.</li>
+<li>If Claude doesn't seem to know about AI DM, choose <b>+</b> in the chat, then <b>Connectors</b>, and switch it on.</li>
 <li>Don't open the tool steps in the chat. The Dungeon Master's secrets are in them.</li>
 <li>To carry on another day, open a new chat and say "Start a session in" and your campaign's name.</li>
 <li>It uses your own Claude account. A free account works, but a long session can reach its limit.</li>
@@ -83,5 +88,6 @@ for (const b of document.querySelectorAll('[data-copy]')) {
   };
 }
 </script>
+<!--/open-->
 </body>
 </html>

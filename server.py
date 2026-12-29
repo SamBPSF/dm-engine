@@ -997,8 +997,11 @@ def _join_page(rec: dict | None, key: str) -> HTMLResponse:
     """What a player's link shows in a browser: how to add the game to their Claude."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "join.html"), encoding="utf-8") as f:
         page = f.read()
-    page = page.replace("__STATE__", "open" if rec else "closed").replace("__NAME__", _esc(rec["name"] if rec else ""))
-    page = page.replace("__LINK__", f"{engine._public_base()}/play/{key}" if rec else "")
+    other = "closed" if rec else "open"                      # send only what applies: Claude reads the hidden parts too
+    page = re.sub(f"<!--{other}-->.*?<!--/{other}-->\n?", "", page, flags=re.S)
+    page = page.replace("__TITLE__", "You're invited to play" if rec else "This link has stopped working")
+    if rec:
+        page = page.replace("__LINK__", f"{engine._public_base()}/play/{key}").replace("__NAME__", _esc(rec["name"]))
     return HTMLResponse(page, status_code=200 if rec else 404, headers={
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"})
 
