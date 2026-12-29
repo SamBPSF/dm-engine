@@ -8,9 +8,15 @@ possible. The lists returned with this guide show the settings, characters and t
    - **Setting.** A saved setting by name, a new one described in a few sentences, a published setting
      they own books for, or "invent one" with the feel they want (genre, tone).
    - **Character.** A character from the library by name, or a new one. For a new one, ask them to
-     attach or paste the character sheet.
+     attach or paste the character sheet. If they have no sheet, make the character with them: ask for a
+     class, a species and a line on who they are, or offer three quick ideas to choose from. Then build a
+     complete sheet yourself from the free rules (rules_lookup) at level 3 unless they want another level,
+     and show it to them before saving it.
    - **Length.** A short adventure of two or three sessions, or something longer. If they do not say,
      assume short.
+   - **Dice.** Only if there are no saved table rules: whether they have dice to roll, or want the engine
+     to roll for them. If the engine rolls, save the table rule "The engine rolls the player's dice, with
+     the roll tool, once the player says go", and show them every roll.
    If there is exactly one saved character and they did not mention another, assume that character.
 
 2. **New character only:** save the full sheet to the library with library_save before anything else.

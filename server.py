@@ -1,7 +1,8 @@
 """DM engine server. Exposes engine.py to Claude as tools over HTTP.
 
 Environment variables:
-  DM_KEY    required secret. Requests must send it in an x-api-key header (or "Authorization: Bearer <key>").
+  DM_KEY    required secret, the owner's. Requests must send it in an x-api-key header (or "Authorization:
+            Bearer <key>"). Other people play through links of their own: see players.py.
   PUBLIC_URL  optional. The server's own address, used in book-upload links. On Railway it is found by itself.
   DATA_DIR  where the game database lives (mount a Railway volume here, e.g. /data).
   PORT      set by the host.
@@ -11,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -20,6 +22,7 @@ import uvicorn
 from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.mcpserver import Image as Picture
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server import CacheHint
 from mcp.types import CallToolResult, TextContent
@@ -27,6 +30,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 import engine
+import players
 import voices
 
 DM_KEY = os.environ.get("DM_KEY", "")
@@ -38,7 +42,8 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 - Before voicing a named character, load their card with get_card, unless you loaded it earlier this
   session and can still see it. Create one with save_card if they matter and have none. Record changes
   of heart with adjust_attitude.
-- The player rolls their own dice. Ask for the roll, then pass the numbers to the engine.
+- The player rolls their own dice, unless the table rules say the engine rolls them. Ask for the roll,
+  then pass the numbers to the engine.
 - Everything else is rolled here: creature_attack, saving_throw, roll. Report results exactly as returned.
 - Anything that tests the player character is the player's roll: saves, checks, contests, escapes. Name
   the roll and wait for it. Tell the player the total of every attack roll made against them.
@@ -94,7 +99,7 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 # copy goes stale: no caching of the list, and a version that changes whenever the code does.
 def _build_version() -> str:
     h = hashlib.sha256()
-    for name in ("server.py", "engine.py", "map_view.html", "voices.py"):
+    for name in ("server.py", "engine.py", "map_view.html", "voices.py", "players.py"):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), "rb") as f:
             h.update(f.read())
     return "1." + h.hexdigest()[:10]
@@ -161,7 +166,26 @@ def illustrate(campaign: str, title: str, what: str = "", kind: str = "scene", w
     return _run(engine.illustrate, campaign, title, what, kind, words, caption, shape, repaint, model)
 
 
-mcp = MCPServer("dm-engine", instructions=INSTRUCTIONS, version=_build_version(),
+class Table(MCPServer):
+    """The tools, for whoever is asking. KeyGate settles who that is and marks the web request with it; a tool
+    called by a request without that mark does not run, so no one can fall through into the owner's games."""
+
+    async def list_tools(self):
+        guest = engine.PLAYER.get()
+        return [t for t in await super().list_tools() if not (guest and t.name in engine.OWNER_ONLY)]
+
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            who = context.request_context.request.scope["player"]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise ToolError("The engine could not tell who is asking, so nothing was done.") from None
+        if who and name in engine.OWNER_ONLY:
+            raise ToolError("That is only for the owner of this engine.")
+        engine.PLAYER.set(who)
+        return await super().call_tool(name, arguments, context)
+
+
+mcp = Table("dm-engine", title="AI DM", instructions=INSTRUCTIONS, version=_build_version(),
                 cache_hints={"tools/list": CacheHint(ttl_ms=0, scope="private")}, extensions=[apps])
 
 
@@ -202,7 +226,8 @@ def finish_review(campaign: str) -> dict:
 
 @mcp.tool()
 def roll(campaign: str, expression: str, reason: str) -> dict:
-    """Roll dice for the DM side (NPC checks, random tables, hidden checks). Never use for the player's own rolls."""
+    """Roll dice for the DM side (NPC checks, random tables, hidden checks). Never use for the player's own
+    rolls, unless the campaign's table rules say the engine rolls them."""
     return _run(engine.roll, campaign, expression, reason)
 
 
@@ -803,6 +828,28 @@ def voice_reply(lines: list[dict], player_said: str = "", cast: dict | None = No
 
 
 @mcp.tool()
+def invite_player(name: str, pictures_a_day: int = -1, new_link: bool = False) -> dict:
+    """OWNER ONLY, and only when the owner asks. Make someone else a link to play here in their own Claude, in a
+    space of their own: their games, characters and books are kept apart from the owner's and everyone else's.
+    Use it when the owner asks to invite someone, to share the AI DM or to make a player link. name: the
+    person. pictures_a_day: how many pictures they may have painted in a day, which the owner pays for (10
+    unless the owner says otherwise; 0 for none). new_link=true replaces the link of someone already invited."""
+    return _run(players.invite_player, name, pictures_a_day, new_link)
+
+
+@mcp.tool()
+def list_players() -> dict:
+    """OWNER ONLY. Everyone the owner has invited to play here: whether their link works, and when they last played."""
+    return _run(players.list_players)
+
+
+@mcp.tool()
+def cancel_player(name: str) -> dict:
+    """OWNER ONLY, and only when the owner asks. Stop someone's player link. Their games are kept."""
+    return _run(players.cancel_player, name)
+
+
+@mcp.tool()
 def recent_log(campaign: str, limit: int = 40) -> dict:
     """Recent engine events, for recaps and for the post-session review."""
     return _run(engine.recent_log, campaign, limit)
@@ -880,7 +927,10 @@ async def _upload(scope, receive, send):
     Files are saved and read in the background; the page asks /jobs how each one is getting on."""
     parts = scope["path"].strip("/").split("/")
     token = parts[1] if len(parts) > 1 else ""
-    shelf = engine.upload_ticket(token)
+    guest = token.rpartition(".")[0]                         # a guest's link names the space its ticket is kept in
+    known = not guest or players.may_play(guest)
+    engine.PLAYER.set(guest if known else "")
+    shelf = engine.upload_ticket(token) if known else None
     lapsed = None if shelf else engine.upload_ticket(token, grace=86400)   # progress stays visible for a day
     quiet = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
     if not shelf and not lapsed:
@@ -899,6 +949,9 @@ async def _upload(scope, receive, send):
     if not shelf:
         return await JSONResponse({"error": "This link no longer takes new books. Ask the DM chat for a new one."},
                                   status_code=403)(scope, receive, send)
+    if guest and not engine.room_for_guests():
+        return await JSONResponse({"error": "The game server is short of space, so it cannot take more books."},
+                                  status_code=507)(scope, receive, send)
     request = Request(scope, receive)
     filename = os.path.basename(unquote(request.headers.get("x-filename", "")).replace("\\", "/"))[:200] or "book.txt"
     ext = os.path.splitext(filename)[1].lower()
@@ -940,8 +993,32 @@ async def _listen(scope, receive, send):
                               media_type="text/html", headers=quiet)(scope, receive, send)
 
 
+def _join_page(rec: dict | None, key: str) -> HTMLResponse:
+    """What a player's link shows in a browser: how to add the game to their Claude."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "join.html"), encoding="utf-8") as f:
+        page = f.read()
+    page = page.replace("__STATE__", "open" if rec else "closed").replace("__NAME__", _esc(rec["name"] if rec else ""))
+    page = page.replace("__LINK__", f"{engine._public_base()}/play/{key}" if rec else "")
+    return HTMLResponse(page, status_code=200 if rec else 404, headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"})
+
+
+class _HideLinks(logging.Filter):
+    """The links people play, upload and listen by are keys, so the server's log shows only what kind they were."""
+
+    def filter(self, record):
+        if isinstance(record.args, tuple):
+            record.args = tuple(re.sub(r"^/(play|upload|listen)/.*", r"/\1/...", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_HideLinks())
+
+
 class KeyGate:
-    """Reject every request that does not carry the secret key. '/' stays open as a health check."""
+    """Settle who is asking: the owner by the secret key, a player by the link the owner made them. Reject
+    everyone else. '/' stays open as a health check."""
 
     def __init__(self, inner):
         self.inner = inner
@@ -949,8 +1026,13 @@ class KeyGate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.inner(scope, receive, send)
+        engine.PLAYER.set("")
         if scope["path"] in ("/", "/health"):
             return await PlainTextResponse("dm-engine ok")(scope, receive, send)
+        if scope["path"].startswith("/play/"):
+            return await self._play(scope, receive, send)
+        if scope["path"].startswith("/.well-known/"):     # Claude looks here for a sign-in page: there is none
+            return await JSONResponse({"error": "not found"}, status_code=404)(scope, receive, send)
         if scope["path"].startswith("/upload/"):
             return await _upload(scope, receive, send)
         if scope["path"].startswith("/listen/"):
@@ -964,13 +1046,8 @@ class KeyGate:
                                       headers={"Cache-Control": "private, max-age=31536000, immutable"})(
                 scope, receive, send)
         if scope["path"].startswith("/art/"):             # a map's painting, at an address nobody can guess
-            name = scope["path"][5:]
-            if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
-                return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
-            path = os.path.join(engine.ART_DIR, name)
-            if not os.path.isfile(path):                     # or a table map's finished sheet, kept apart
-                path = os.path.join(engine.MAP_DIR, name)
-            if not os.path.isfile(path):
+            path = engine.art_file(scope["path"][5:])
+            if not path:
                 return await PlainTextResponse("not found", status_code=404)(scope, receive, send)
             return await FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable",
                                                      "Access-Control-Allow-Origin": "*"})(scope, receive, send)
@@ -981,13 +1058,26 @@ class KeyGate:
             or headers.get("x-auth-token")
             or headers.get("authorization", "").removeprefix("Bearer ").strip()
         ).strip()
-        if not DM_KEY or not hmac.compare_digest(sent, DM_KEY):
+        if not DM_KEY or not hmac.compare_digest(sent.encode(), DM_KEY.encode()):
             return await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
         if scope["path"] == "/backup":  # download a fresh copy of every saved game
             name = engine.snapshot("download", 0)
-            return await FileResponse(os.path.join(engine.BACKUP_DIR, name), filename=f"dm-engine-{name}",
+            return await FileResponse(os.path.join(engine._home("backups"), name), filename=f"dm-engine-{name}",
                                       media_type="application/octet-stream")(scope, receive, send)
-        return await self.inner(scope, receive, send)
+        return await self.inner(dict(scope, player=""), receive, send)
+
+    async def _play(self, scope, receive, send):
+        """A player's link: in a browser, the page that shows how to join; for Claude, the game itself."""
+        key = scope["path"][len("/play/"):].split("/")[0]
+        rec = players.who_has(key)
+        accept = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"accept"), "")
+        if scope["method"] in ("GET", "HEAD") and "text/event-stream" not in accept:
+            return await _join_page(rec, key)(scope, receive, send)
+        if rec is None:
+            return await JSONResponse({"error": "This player link has been cancelled or replaced. Ask whoever sent "
+                                                "it for a new one."}, status_code=403)(scope, receive, send)
+        engine.PLAYER.set(rec["id"])
+        return await self.inner(dict(scope, path="/mcp", raw_path=b"/mcp", player=rec["id"]), receive, send)
 
 
 application = KeyGate(app)

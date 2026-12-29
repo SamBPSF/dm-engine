@@ -12,7 +12,8 @@ narrating chat cannot fudge any of them.
   for running play, writing a campaign, reviewing a session and starting a new game.
 - `server.py`: exposes the engine to Claude as tools, locked behind a secret key.
 - `voices.py`, `listen.html`, `voice_scene.json`: spoken scenes, the page that plays them, and a test scene.
-- `test_engine.py`, `test_voices.py`: checks. Run `python test_engine.py` and `python test_voices.py`.
+- `players.py`, `join.html`: links for other people to play, and the page a link opens.
+- `test_engine.py`, `test_voices.py`, `test_players.py`: checks. Run each with `python <file>`.
 
 ## Deploy on Railway
 
@@ -29,6 +30,20 @@ narrating chat cannot fudge any of them.
 Add a custom connector with the URL `https://<domain>/mcp` and a request header:
 
     x-api-key: <your DM_KEY>
+
+## Let other people play
+
+In a chat, ask the DM to make a player link for someone. Send it to them and nobody else. It opens a page that
+shows how to add the game to their own Claude, on any plan: the same link, pasted as a custom connector with no
+sign-in. The AI runs on their Claude account.
+
+Each player has a space of their own: campaigns, characters, setting books, backups and pictures. They cannot
+reach yours or each other's, and the table-map painter, the voices and the player list are only for you.
+Pictures are painted with your `GEMINI_API_KEY`, so each player has a daily limit (10 unless you say otherwise)
+that is counted apart from yours. Guests' books and pictures stop when the disk is 85% full.
+
+Ask the DM to list the players, or to cancel someone's link. A cancelled player's games are kept, and a new link
+gives them back. The engine keeps only a fingerprint of each link, so a lost one is replaced, not looked up.
 
 ## What else is in the engine
 

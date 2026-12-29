@@ -7,6 +7,8 @@ reports what they return. It never holds the numbers itself.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import re
@@ -18,7 +20,42 @@ from typing import Any
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 os.makedirs(DATA_DIR, exist_ok=True)
-DB_PATH = os.path.join(DATA_DIR, "engine.db")
+
+# Other people can play here too, each in a space of their own (players.py makes their links). The server sets
+# who is asking before any tool runs: "" is the owner, whose files are where they always were, and anyone else
+# has a folder with their own games, characters, books, backups and pictures.
+PLAYER: contextvars.ContextVar[str] = contextvars.ContextVar("player", default="")
+GUEST_DIR = os.path.join(DATA_DIR, "players")
+# Not for guests: the table-map painter and the voices spend the owner's money, and only the owner lets people in.
+OWNER_ONLY = frozenset(("paint_map", "enlarge_map", "map_proof", "finish_map", "voice_test", "voice_reply",
+                        "invite_player", "list_players", "cancel_player"))
+
+
+def _home(name: str) -> str:
+    """Where a file or folder of whoever is asking is kept."""
+    who = PLAYER.get()
+    if not who:
+        return os.path.join(DATA_DIR, name)
+    os.makedirs(os.path.join(GUEST_DIR, who), exist_ok=True)
+    return os.path.join(GUEST_DIR, who, name)
+
+
+@contextlib.contextmanager
+def as_player(who: str):
+    """Do something in one person's space ("" for the owner's), then come back."""
+    before = PLAYER.set(who)
+    try:
+        yield
+    finally:
+        PLAYER.reset(before)
+
+
+def room_for_guests() -> bool:
+    """Whether the disk can take more from guests. The last part of it is kept for the owner's own games."""
+    import shutil
+    disk = shutil.disk_usage(DATA_DIR)
+    return disk.free > disk.total * 0.15
+
 
 _rng = secrets.SystemRandom()
 
@@ -39,7 +76,7 @@ SETUP = _doc("setup.md")
 # ---------------------------------------------------------------- storage
 
 def _db() -> sqlite3.Connection:
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(_home("engine.db"))
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(
         """
@@ -83,25 +120,25 @@ def _log(campaign: str, kind: str, text: str) -> None:
         con.execute("INSERT INTO log VALUES (?,?,?,?)", (campaign, time.time(), kind, text))
 
 
-BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 _BACKUP_NAME = re.compile(r"^\d{8}-\d{6}-[a-z0-9-]*\.db$")
 
 
 def snapshot(reason: str = "auto", min_gap_minutes: float = 10) -> str | None:
     """Copy the whole saved game to the backups folder. Keeps the newest 30 copies."""
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    have = sorted(f for f in os.listdir(BACKUP_DIR) if _BACKUP_NAME.match(f))
-    if have and min_gap_minutes and time.time() - os.path.getmtime(os.path.join(BACKUP_DIR, have[-1])) < min_gap_minutes * 60:
+    folder = _home("backups")
+    os.makedirs(folder, exist_ok=True)
+    have = sorted(f for f in os.listdir(folder) if _BACKUP_NAME.match(f))
+    if have and min_gap_minutes and time.time() - os.path.getmtime(os.path.join(folder, have[-1])) < min_gap_minutes * 60:
         return None
     name = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + _slug(reason)[:24] + ".db"
-    src, dst = _db(), sqlite3.connect(os.path.join(BACKUP_DIR, name))
+    src, dst = _db(), sqlite3.connect(os.path.join(folder, name))
     try:
         src.backup(dst)
     finally:
         dst.close()
         src.close()
-    for old in sorted(f for f in os.listdir(BACKUP_DIR) if _BACKUP_NAME.match(f))[:-30]:
-        os.remove(os.path.join(BACKUP_DIR, old))
+    for old in sorted(f for f in os.listdir(folder) if _BACKUP_NAME.match(f))[:-30]:
+        os.remove(os.path.join(folder, old))
     return name
 
 
@@ -113,9 +150,10 @@ def _safe_snapshot(reason: str) -> None:
 
 
 def list_backups() -> dict:
-    os.makedirs(BACKUP_DIR, exist_ok=True)
+    folder = _home("backups")
+    os.makedirs(folder, exist_ok=True)
     out = []
-    for f in sorted((f for f in os.listdir(BACKUP_DIR) if _BACKUP_NAME.match(f)), reverse=True):
+    for f in sorted((f for f in os.listdir(folder) if _BACKUP_NAME.match(f)), reverse=True):
         out.append({"backup": f, "taken_utc": f"{f[0:4]}-{f[4:6]}-{f[6:8]} {f[9:11]}:{f[11:13]}",
                     "reason": f[16:-3]})
     return {"backups": out, "note": "Backups are taken automatically before sessions, prep and reviews."}
@@ -123,9 +161,9 @@ def list_backups() -> dict:
 
 def restore_campaign(campaign: str, backup: str) -> dict:
     """Put one campaign back to how it was in a backup. Other campaigns are untouched."""
-    if not _BACKUP_NAME.match(backup) or not os.path.exists(os.path.join(BACKUP_DIR, backup)):
+    if not _BACKUP_NAME.match(backup) or not os.path.exists(os.path.join(_home("backups"), backup)):
         raise GameError(f"No backup called '{backup}'. Call list_backups for the names.")
-    old = sqlite3.connect(os.path.join(BACKUP_DIR, backup))
+    old = sqlite3.connect(os.path.join(_home("backups"), backup))
     try:
         docs = old.execute("SELECT campaign, kind, id, data FROM doc WHERE campaign=?", (campaign,)).fetchall()
         logs = old.execute("SELECT campaign, ts, kind, text FROM log WHERE campaign=?", (campaign,)).fetchall()
@@ -1204,7 +1242,7 @@ def set_battle_map(campaign: str, width: int, height: int, features: list[dict],
     _put(campaign, "map", "map", m)
     _share_portraits(campaign, list(m["positions"]))      # a newcomer of a kind already painted
     out = battle_map(campaign)
-    if _gemini_key():
+    if _can_paint():
         if "art" not in m:
             out["paint"] = ("This map can be painted. Call map_art with `scene`, one line on what the place "
                             "looks like, before you call map_view. If you have no map_art tool, call "
@@ -1299,7 +1337,7 @@ def move_token(campaign: str, name: str, x: int, y: int) -> dict:
                            f"{_label(*asked)}: that keeps all of it on the map.")
     if old is None:                                        # someone joining the fight
         _share_portraits(campaign, [e["id"]])
-        if _gemini_key() and _unpainted(campaign, [e["id"]]):
+        if _can_paint() and _unpainted(campaign, [e["id"]]):
             out["portraits"] = _portrait_offer([e["name"]])
     return out
 
@@ -1571,7 +1609,26 @@ def battle_map(campaign: str) -> dict:
                     "how_to_show": MAP_CARD}}
 
 
-ART_DIR = os.path.join(DATA_DIR, "art")
+ART_DIR = os.path.join(DATA_DIR, "art")        # the owner's pictures; a guest's are in a folder of their own
+
+
+def _art_dir() -> str:
+    """Where the pictures of whoever is asking are kept."""
+    folder = _home("art")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def art_file(name: str) -> str | None:
+    """The file behind an /art/ address, whoever's picture it is, or None. The address is the permission."""
+    if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
+        return None
+    folders = [ART_DIR, MAP_DIR]                             # MAP_DIR: a table map's finished sheets, kept apart
+    if os.path.isdir(GUEST_DIR):
+        folders += [os.path.join(GUEST_DIR, who, "art") for who in os.listdir(GUEST_DIR)]
+    return next((f for f in (os.path.join(d, name) for d in folders) if os.path.isfile(f)), None)
+
+
 # Two painters. Pro keeps every feature on its squares at its size, takes about 13 seconds and costs about
 # three times as much; fast is quicker and cheaper but lets small things grow and drift. Pro is the default.
 GEMINI_PRO_MODELS = ("gemini-3-pro-image", "gemini-3-pro-image-preview")
@@ -1829,7 +1886,7 @@ def art_view(name: str, width: int = 1024) -> dict:
     name = str(name).strip().rsplit("/", 1)[-1]
     if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", name):
         raise GameError("Give the file name at the end of a picture's /art/ address.")
-    path = os.path.join(ART_DIR, name)
+    path = os.path.join(_art_dir(), name)
     if not os.path.exists(path):
         raise GameError(f"No picture called {name} on the engine.")
     data = open(path, "rb").read()
@@ -1952,11 +2009,22 @@ def _art_prompt(campaign: str, m: dict, scene: str) -> str:
 
 def _painted_today() -> tuple[int, int]:
     """How many pictures the engine has painted in the last day, and how many it may: maps, portraits and
-    illustrations all count toward the one limit (GEMINI_DAILY_IMAGES)."""
-    os.makedirs(ART_DIR, exist_ok=True)
-    day = time.time() - 86400
-    made = sum(1 for f in os.listdir(ART_DIR) if os.path.getmtime(os.path.join(ART_DIR, f)) > day)
+    illustrations all count toward the one limit (GEMINI_DAILY_IMAGES). A guest has a count and a limit of
+    their own, set when they were invited, and uses up none of the owner's."""
+    folder, day = _art_dir(), time.time() - 86400
+    made = sum(1 for f in os.listdir(folder) if os.path.getmtime(os.path.join(folder, f)) > day)
+    if PLAYER.get():
+        from players import picture_limit                    # imported here: that file is built on this one
+        return made, picture_limit(PLAYER.get()) if room_for_guests() else 0
     return made, int(os.environ.get("GEMINI_DAILY_IMAGES", "") or 50)
+
+
+def _can_paint() -> bool:
+    """Whether it is worth offering a painting: there is a key, and a guest has pictures left today."""
+    if not _gemini_key():
+        return False
+    made, limit = _painted_today() if PLAYER.get() else (0, 1)
+    return made < limit
 
 
 def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "", style: str = "") -> dict:
@@ -1986,7 +2054,7 @@ def map_art(campaign: str, scene: str = "", remove: bool = False, model: str = "
         data, kind, model = _gemini_image(_art_prompt(campaign, m, scene), aspect,
                                           _plan_png(m) if m.get("features") else b"", model)
     name = secrets.token_hex(16) + "." + {"image/jpeg": "jpg", "image/webp": "webp"}.get(kind, "png")
-    with open(os.path.join(ART_DIR, name), "wb") as f:
+    with open(os.path.join(_art_dir(), name), "wb") as f:
         f.write(data)
     m["art"] = {"file": name, "model": model, "scene": scene.strip()[:300], "made": int(time.time()),
                 **({"style": "natural"} if natural else {})}
@@ -2139,7 +2207,7 @@ def token_art(campaign: str, name: str = "", look: str = "", remove: bool = Fals
                 # A token three or four squares wide is shown large enough to need a bigger picture.
                 small, ext = _thumbnail(data, 384 if max(_size_span(x) for x in k["same"]) > 2 else 192)
                 fname = secrets.token_hex(16) + "." + ext
-                with open(os.path.join(ART_DIR, fname), "wb") as f:
+                with open(os.path.join(_art_dir(), fname), "wb") as f:
                     f.write(small)
                 for x in k["same"]:
                     x["token_art"] = {"file": fname, "look": k["look"], "made": int(time.time())}
@@ -2282,7 +2350,7 @@ def illustrate(campaign: str, title: str = "", what: str = "", kind: str = "scen
                                      b"", model)
     ready, ext, w, h = _as_picture(data, mime)
     fname = secrets.token_hex(16) + "." + ext
-    with open(os.path.join(ART_DIR, fname), "wb") as f:
+    with open(os.path.join(_art_dir(), fname), "wb") as f:
         f.write(ready)
     rec = {"title": title, "kind": "handout" if document or thing else "scene", "what": what, "words": words,
            "caption": " ".join(str(caption).split())[:300], "shape": shape, "file": fname, "w": w, "h": h,
@@ -3911,7 +3979,6 @@ def _library_drift(campaign: str) -> str | None:
 # Books and notes for a published or home-made setting, kept per setting and shared by every campaign
 # played in it. They live in their own file so game backups stay small.
 
-LORE_PATH = os.path.join(DATA_DIR, "lore.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 _STOP = set("a about an and are as at be but by can do does for from has have how i in is it its of on or "
             "rule rules tell that the their there this to was what when where which who whom why will with "
@@ -3920,7 +3987,7 @@ _STOP = set("a about an and are as at be but by can do does for from has have ho
 
 def _lore_db() -> tuple[sqlite3.Connection, bool]:
     """Open the shelf. The second value says whether full-text search is available."""
-    con = sqlite3.connect(LORE_PATH)
+    con = sqlite3.connect(_home("lore.db"))
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS book (shelf TEXT, slug TEXT, data TEXT, PRIMARY KEY (shelf, slug));
@@ -4249,7 +4316,7 @@ def _save_job(j: dict) -> None:
                 os.remove(f)
         return
     with open(side, "w") as f:
-        json.dump({k: j[k] for k in ("id", "shelf", "token", "filename", "path", "created")}, f)
+        json.dump({k: j[k] for k in ("id", "shelf", "token", "filename", "path", "created", "player")}, f)
 
 
 def _job_worker() -> None:
@@ -4264,7 +4331,8 @@ def _job_worker() -> None:
                 j["detail"] = f"Recognising text on scanned pages: {done} of {total}."
 
         try:
-            rec = lore_add_file(j["shelf"], j["filename"], j["path"], progress)
+            with as_player(j["player"]):                 # this thread serves everyone, a book at a time
+                rec = lore_add_file(j["shelf"], j["filename"], j["path"], progress)
             j["result"] = {k: rec[k] for k in ("title", "passages", "pages", "pages_read_by_text_recognition",
                                                "warning", "note") if rec.get(k)}
             j["status"], j["detail"] = "done", ""
@@ -4291,7 +4359,7 @@ def submit_book(shelf: str, filename: str, path: str, token: str = "", job_id: s
             _jobs.pop(old)
         j = {"id": job_id or secrets.token_hex(6), "shelf": shelf, "token": token, "filename": filename,
              "path": path, "status": "queued", "detail": "Waiting its turn.", "result": None,
-             "created": time.time()}
+             "created": time.time(), "player": PLAYER.get()}
         _jobs[j["id"]] = j
     _save_job(j)
     _job_queue.put(j)
@@ -4299,7 +4367,8 @@ def submit_book(shelf: str, filename: str, path: str, token: str = "", job_id: s
 
 
 def book_jobs(shelf: str = "", token: str = "") -> list[dict]:
-    found = [j for j in _jobs.values() if (not shelf or j["shelf"] == shelf) and (not token or j["token"] == token)]
+    found = [j for j in _jobs.values() if j["player"] == PLAYER.get()
+             and (not shelf or j["shelf"] == shelf) and (not token or j["token"] == token)]
     return [_job_public(j) for j in sorted(found, key=lambda j: j["created"])]
 
 
@@ -4315,7 +4384,8 @@ def resume_jobs() -> int:
                 with open(full) as f:
                     j = json.load(f)
                 if os.path.exists(j["path"]) and j["id"] not in _jobs:
-                    submit_book(j["shelf"], j["filename"], j["path"], j.get("token", ""), j["id"])
+                    with as_player(j.get("player", "")):
+                        submit_book(j["shelf"], j["filename"], j["path"], j.get("token", ""), j["id"])
                     n += 1
                 elif not os.path.exists(j["path"]):
                     os.remove(full)
@@ -4465,7 +4535,7 @@ def lore_remove(setting: str, title: str) -> dict:
 def lore_upload_link(setting: str) -> dict:
     """A private, one-hour link to a page where the player can add their own books to a setting's shelf."""
     shelf = _shelf_for(setting)
-    token = secrets.token_urlsafe(24)
+    token = (PLAYER.get() + "." if PLAYER.get() else "") + secrets.token_urlsafe(24)   # says whose shelf it opens
     con, _ = _lore_db()
     with con:
         con.execute("DELETE FROM ticket WHERE expires < ?", (time.time() - 86400,))
@@ -4507,7 +4577,8 @@ MISSING_TOOL = ("Claude can take a day to notice tools added to this engine. If 
 
 def _call_by_name(campaign: str, text: str) -> dict:
     import inspect
-    from voices import voice_reply, voice_test             # imported here: that file is built on this one
+    from players import cancel_player, invite_player, list_players    # these two files are built on this one,
+    from voices import voice_reply, voice_test                        # so they are imported here
     reachable = {f.__name__: f for f in (
         concentrate, encounter_check, resolve_attack, set_condition, saving_throw, lore_search, lore_shelf,
         lore_upload_link, lore_add, lore_remove, list_backups, archive_campaign, campaign_setup_guide,
@@ -4515,7 +4586,8 @@ def _call_by_name(campaign: str, text: str) -> dict:
         library_restore_previous, journal_note, journal_search, surprise, area, set_travel_map, travel,
         rules_lookup, monsters, monster_import, author_brief, reviewer_brief, map_art, map_view, token_art,
         illustrate, art_view, paint_map, enlarge_map, map_proof, finish_map, voice_test,
-        voice_reply)}
+        voice_reply, invite_player, list_players, cancel_player)
+        if not (PLAYER.get() and f.__name__ in OWNER_ONLY)}
     m = re.match(r"\s*(\w+)\s*(\{.*\})?\s*$", text, re.S)
     if not m or m.group(1) not in reachable:
         raise GameError("Use 'call: <tool> <JSON arguments>'. Reachable this way: " + ", ".join(sorted(reachable)) + ".")
