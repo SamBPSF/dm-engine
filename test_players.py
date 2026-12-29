@@ -203,8 +203,9 @@ try:
     code, page, head = ask(f"/play/{ann_key}", accept="text/html")
     assert code == 200 and "Ann, you're invited" in page and f"{BASE}/play/{ann_key}</code>" in page
     assert head["referrer-policy"] == "no-referrer" and head["cache-control"] == "no-store" and "__" not in page
+    assert "stopped working" not in page                     # Claude may read the page too, hidden parts and all
     code, page, _ = ask("/play/" + "0" * 32, accept="text/html")
-    assert code == 404 and 'data-state="closed"' in page and "Ann" not in page
+    assert code == 404 and "stopped working" in page and "invited to play" not in page and "Copy your link" not in page
     tricky = tool(OWNER, "invite_player", name="<img src=x onerror=alert(1)>")
     assert "<img" not in ask(tricky["link"][len(BASE):], accept="text/html")[1]
 
