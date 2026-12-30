@@ -56,8 +56,8 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
 - Record every condition with set_condition, with how it ends (rounds, or a repeated save). The engine
   then applies advantage and disadvantage to the attacks it rolls, counts the rounds down and tells you,
   at the start of the player's turn, how conditions change their rolls. Say that before they roll.
-- Companions are yours to play. On their turn they act from their own card without being asked. At 0 hit
-  points they are dying, not dead: the engine rolls their death saves and they can be saved or lost.
+- Companions are yours to play, the way friends at the table would play them: see Companions in the
+  playbook. At 0 hit points they are dying, not dead: the engine rolls their death saves.
 - Memory: as each scene ends, record what it established with journal_note (one call, several notes):
   names you invented, promises, debts, what people saw. Look things up with journal_search instead of
   trusting your recollection of earlier sessions. A character's card shows what they remember.
@@ -78,8 +78,8 @@ INSTRUCTIONS = """You are the Narrator for a solo D&D 5e game. This engine is th
   sealed too.
 - In every fight, call set_battle_map when combat starts and move_token whenever anyone moves. Squares
   are named chess-style: column letter, then row number (x=0,y=0 is A1). Use only those names with the player.
-- At the start of each of the player's turns: report every turn taken since their last one, a line each,
-  then call map_view. The engine shows the player the battle map itself, as a card in the chat: do not
+- At the start of each of the player's turns: report every turn taken since their last one, a line each
+  (two for a companion), then call map_view. The engine shows the player the battle map itself, as a card in the chat: do not
   draw it yourself. Only if the player says no map appeared, show the `svg` it returns exactly as given,
   using any visual tool you have (inline visual, widget or artifact), or print `text_grid` if you cannot
   show an image.
@@ -586,7 +586,8 @@ def resolve_check(campaign: str, total: int) -> dict:
 @mcp.tool()
 def save_card(campaign: str, name: str, card: dict) -> dict:
     """Create or update a character card. card fields: want, voice, secret, signature_line,
-    attitude (hostile, unfriendly, wary, neutral, warm, friendly, devoted), notes."""
+    attitude (hostile, unfriendly, wary, neutral, warm, friendly, devoted), notes. A companion's card also
+    has role, odd_thing, project, wrong_about, ties and when_it_is_bad, and no signature_line."""
     c = _run(engine.save_card, campaign, name, card)
     return c if "error" in c else {"saved": c["name"], "attitude": c["attitude"]}
 
@@ -616,10 +617,10 @@ def set_setting_notes(campaign: str, setting: str, tone: str, table_rules: list[
 def journal_note(campaign: str, notes: list[dict]) -> dict:
     """Record what play has established, so it is not forgotten or contradicted later. Call it as a scene
     ends, with every note in one call. Each note: text (one plain sentence), about (names of the people,
-    places or groups concerned), kind (fact, promise, debt, threat or rumour; default fact), secret (true
-    if the player character does not know it), closes (number of an open promise, debt or threat this
-    settles). Record: names you invented, promises and debts either way, what someone saw the character
-    do, lies told, things given or taken, deaths."""
+    places or groups concerned), kind (fact, promise, debt, threat, rumour, or bit for a running joke;
+    default fact), secret (true if the player character does not know it), closes (number of an open
+    promise, debt or threat this settles). Record: names you invented, promises and debts either way, what
+    someone saw the character do, lies told, things given or taken, deaths, jokes worth bringing back."""
     return _run(engine.journal_note, campaign, notes)
 
 
@@ -636,9 +637,9 @@ def journal_search(campaign: str, query: str = "", about: str = "", player_view:
 def surprise(campaign: str, kind: str, count: int = 1, about: str = "") -> dict:
     """Let the engine choose instead of using your first idea. kind: complication (when a roll fails or a
     scene is too smooth), twist (for the Author and Reviewer), person (manner and want for someone new),
-    activity (what creatures are doing when found), omen, reaction (how someone first responds; about =
-    their name, so their attitude counts), name (from this campaign's own name list; about = a culture
-    or group). Use what comes up."""
+    activity (what creatures are doing when found), omen, companion (what one of the companions is up to),
+    reaction (how someone first responds; about = their name, so their attitude counts), name (from this
+    campaign's own name list; about = a culture or group). Use what comes up."""
     return _run(engine.surprise, campaign, kind, count, about)
 
 

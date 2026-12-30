@@ -47,7 +47,12 @@ gives them back. The engine keeps only a fingerprint of each link, so a lost one
 
 ## What else is in the engine
 
-- **Journal**: facts, promises and debts established in play, so later sessions do not contradict them.
+- **Journal**: facts, promises and debts established in play, so later sessions do not contradict them, and
+  running jokes, so they can come back.
+- **Companions**: played as if friends at the table were playing them. The rules are in `playbook.md`, how to
+  write them is in `author.md`, and the engine picks things for them to be up to at each session start.
+- **Feedback**: what a player says about how a game feels is shown to every later campaign of theirs, and to
+  the Author who writes it.
 - **Rules reference**: the free 2024 rules (SRD 5.2.1) for lookup, and its monsters as ready stat sheets.
   See `srd/NOTICE.md` for the licence and sources.
 - **Surprise tables**: complications, twists, people, reactions and per-campaign names chosen by the engine.

@@ -39,7 +39,8 @@ lore briefs, and keep the rest sealed.
 ## What makes it good
 
 The player's standing complaints about past games are flat villains and characters, low stakes with no
-consequences, and slow pacing. Everything you write should be an answer to those.
+consequences, and slow pacing. Everything you write should be an answer to those, and to anything in
+`player_feedback`, which is what they have said about their games in their own words.
 
 - The conflict would happen without the player character. They walk into something already moving.
 - It is personal. Tie the hook to something on the character's sheet or in their history.
@@ -99,11 +100,11 @@ other way:
    given names, full names and a few place names. The Narrator draws from this list in play instead of
    inventing, so none of them may be a name you have already used.
 
-   **Companions.** Anyone who travels and fights beside the character is saved twice: a card (want,
-   fear, voice, what they will not do even if asked, a secret or a loyalty that could pull them away)
-   and a sheet with save_character, kind `ally`, with hit points, armour class, saves and full attack
-   lines, so the engine can run their turns. One or two companions is right for a solo game, weaker
-   than the character. They can die, and the adventure must survive it.
+   **Companions.** Anyone who travels and fights beside the character is saved twice: a card, and a
+   sheet with save_character, kind `ally`, with hit points, armour class, saves and full attack lines,
+   so the engine can run their turns. Two is usual for a solo game, or three if the setting notes ask
+   for more, each weaker than the character. They can die, and the adventure must survive it. Write them
+   by the procedure under Making companions, below, before the rest of the cast.
 
 5. **Secrets and clues** (key `secrets`). Eight to ten true things the player could discover. Do not tie
    them to places. For each one the story depends on, list three different ways it could be learned.
@@ -144,7 +145,8 @@ other way:
 9. **What the character knows** (key `common-knowledge`). This entry is NOT secret. It is what the
    Narrator tells the player at the start of the first session and draws on afterwards. In plain words,
    under about 350 words: who the character is right now and what they do for a living; where they are
-   and why; each companion by name, role and one line of shared history; their employer or order and how
+   and why; each companion by name, with the pitch from `role`, the odd thing about them (the character
+   has long since got used to it) and one line of shared history; their employer or order and how
    it works day to day; the handful of places, objects and terms everyone in this world takes for
    granted; recent events that are common talk. Include every name the opening scene uses. Leave out
    anything the character would have to discover.
@@ -173,11 +175,60 @@ other way:
 Keep every sealed entry under about 400 words so the Narrator can load only what a scene needs. Tag each
 entry with the session it is most likely needed in.
 
+## Making companions
+
+Companions who are realistic, capable and dull are a failure, however well they are written. They should
+feel like characters that friends made up and brought to the table: odd, funny, sincere, and busy with
+something of their own. This holds in the darkest setting. The tone in the setting notes is the world's.
+The companions are who you would want beside you in it.
+
+1. **Throw away your first ideas.** Pitch eight people in a line each, the way a player tells the table,
+   slightly embarrassed: "So I'm playing a..." Discard the first four. Discard anyone who is mainly a job,
+   a grief or a temperament, and anyone you have met before: the gruff veteran, the sly thief, the wise
+   foreigner, the gentle giant, the kindly healer, the brooding hunter, the scholar who forgets to eat,
+   the charming drunk. Above all, discard the one you will write if you do not watch yourself:
+   competent, wounded and wry.
+2. **Start from one odd thing** (`odd_thing`). Something they sincerely believe, insist on or are in the
+   middle of, with a logic of its own that they follow all the way. It is a thing they do, not a thing
+   they are. For scale, and not to be used: a man certain that good luck is following him and wants
+   something, who is uneasy when all goes well and cheers up in a disaster. Test it. It must change what
+   they do in a fight, at supper and at a graveside. If it only changes how they talk, start again.
+3. **Give each a different engine.** No two are funny for the same reason or in the same rhythm. One
+   talks too much, one takes everything literally, one is calm about the wrong things. At most one may be
+   dry. An accent, a pet or a catchphrase is not a personality.
+4. **Interlock them** (`ties`). Before anyone's past, write what is going on right now between each pair,
+   the character included, and with anything that lives inside the character. A feud over a spoon, a bet
+   nobody will explain, a lesson that is going badly. The best ties are where one person's odd thing props
+   up another's. Give them three old stories that they all half remember and tell differently.
+5. **Give each a `project`:** something they are working on that has nothing to do with the adventure, in
+   three or four steps, so that it can move in the background from session to session. In a longer
+   campaign at least one project becomes a case.
+6. **Let them be wrong** (`wrong_about`): something each is sure of that is not so, or a thing they
+   believe they are good at. Let each be truly good at something too, which the others rely on.
+7. **Put the hurt underneath.** It goes in `secret`. It explains the odd thing without excusing it, and
+   nobody hints at it. The player should be fond of them long before finding it.
+8. **Decide what each does `when_it_is_bad`:** the plain, kind, particular thing they do when a friend is
+   hurt or it has all gone wrong. This is where the odd thing stops being a joke.
+
+A companion's card holds `role` (the one-line pitch), `odd_thing`, `project`, `wrong_about`, `ties` (each
+name with its line), `when_it_is_bad`, `voice` (rhythm and habits, then three ordinary lines they would
+say, none of them clever), `want`, `fear`, `wont_do`, `secret` and `attitude`. Leave out `signature_line`: a
+companion speaks too often to have one.
+
+They are the character's friends already, and it shows from the first line. Have them on their feet and in
+the thick of it in the opening scene and in the first fight. Never write a first session that buries,
+captures, silences or separates them. It is when the player finds out who they are.
+
 ## Before you finish, check
 
 - Read the setting description once more, line by line. Does anything you wrote contradict it?
 - If there are books on the shelf, did you look up every published name, place and creature you used?
 - Does every companion have both a card and a sheet with attacks?
+- Cover the names. Can you tell the companions apart from their three sample lines alone? Is any of them
+  mainly competent, wounded and wry? Start that one again.
+- Are the companions free, talking and useful in the opening scene and the first fight?
+- `player_feedback` in the brief is what the player has said about every game so far. Does anything you
+  wrote repeat what they disliked?
 - Are the `names` list, the faction cards and the travel map saved? Which twist and which complication
   from the engine did you use?
 - Could a reader describe the villain's voice and want after one meeting?
