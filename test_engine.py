@@ -195,7 +195,7 @@ g.seal(C5, "narrator-notes", "Make the harbourmaster bargain.")
 assert g.finish_review(C5)["warning"] == "Next session is prepared."
 s2 = g.session_start(C5)
 assert s2["review_status"] == "Up to date." and "narrator-notes" in s2["narrator_notes"]
-assert s2["player_feedback"] == ["The harbour scene dragged."]
+assert [f["text"] for f in s2["player_feedback"]] == ["The harbour scene dragged."]
 g.session_end(C5, "More happened.", [])
 assert "never reviewed" in g.session_start(C5)["review_status"]
 
@@ -886,6 +886,64 @@ try:
 except g.GameError:
     pass
 
+# companions are played as friends at the table: things to be up to, running jokes, and cards with somebody
+# on them. A card from before those fields existed says what it lacks; other people's cards do not.
+CF = "friends"
+g.set_setting_notes(CF, "Testland", "bleak")
+g.upsert_entity(CF, "Vilik", "pc", {"max_hp": 60, "ac": 15})
+g.upsert_entity(CF, "Tamsin", "ally", {"max_hp": 20, "ac": 13, "attacks": [{"name": "Ladle", "to_hit": 3, "damage": "1d4"}]})
+g.upsert_entity(CF, "Old Bo", "ally", {"max_hp": 20, "ac": 13, "attacks": [{"name": "Oar", "to_hit": 3, "damage": "1d6"}]})
+g.upsert_entity(CF, "Dog", "ally", {"max_hp": 5, "ac": 12})                    # an ally with no card is not a companion
+g.upsert_entity(CF, "Brute", "creature", {"max_hp": 9999, "ac": 12, "attacks": [{"name": "Club", "to_hit": 3, "damage": "1d6"}]})
+g.save_card(CF, "Tamsin", {"want": "a quiet life", "signature_line": "Well, now."})
+g.save_card(CF, "Old Bo", {"want": "his boat", **{k: "x" for k in g.COMPANION_FIELDS}})
+g.save_card(CF, "Reeve", {"want": "order"})
+thin, full, other = (g.get_card(CF, n) for n in ("Tamsin", "Old Bo", "Reeve"))
+assert set(thin["unfinished"]["missing"]) == set(g.COMPANION_FIELDS) and "again" in thin["signature_line_note"]
+assert "unfinished" not in full and "signature_line_note" not in full and "friend at the table" in full["instruction"]
+assert "unfinished" not in other and "friend at the table" not in other["instruction"]
+g.save_card(CF, "Tamsin", {k: "x" for k in g.COMPANION_FIELDS if k != "ties"})
+assert list(g.get_card(CF, "Tamsin")["unfinished"]["missing"]) == ["ties"]      # only what is still lacking
+g.journal_note(CF, [{"text": "Old Bo calls the hired mule Your Grace.", "about": ["Old Bo"], "kind": "bit"},
+                    {"text": "The ford is guarded.", "about": ["ford"]}])
+s = g.session_start(CF)
+assert sorted(c["name"] for c in s["companions"]) == ["Old Bo", "Tamsin"]
+up_to = [x for c in s["companions"] for x in c["up_to"]]
+assert len(up_to) == 4 == len(set(up_to)) and set(up_to) <= set(g.SURPRISES["companion"])
+assert s["bits"] == ["Old Bo calls the hired mule Your Grace."]
+assert len(g.PLAYBOOK) < 24000      # session_start carries it whole, beside the campaign, in one 50,000-character reply
+assert s["open_promises_debts_threats"] == []                                    # a joke is not a debt
+assert "## Companions" in s["playbook"] and "Making companions" in g.author_brief(CF)["procedure"]
+g.start_combat(CF, ["Vilik", "Tamsin", "Old Bo", "Brute"], {"Vilik": 14})
+t = None
+for _ in range(4):
+    t = g.next_turn(CF)
+    if t["now_acting"]["name"] == "Tamsin":
+        assert t["if_their_card_suggests_nothing"] in g.FIGHT_BUSINESS and "Two lines" in t["instruction"]
+    elif t["now_acting"]["name"] == "Brute":
+        assert "if_their_card_suggests_nothing" not in t
+marked = {}
+for _ in range(400):
+    out = g.creature_attack(CF, "Tamsin", "Brute")
+    nat = int(re.match(r"\d+", out["roll"].replace("d20 ", "")).group())
+    assert ("worth_remembering" in out) == (nat in (1, 20))
+    marked[nat] = marked.get(nat, 0) + 1
+assert marked.get(1) and marked.get(20)
+assert not any("worth_remembering" in g.creature_attack(CF, "Brute", "Tamsin") for _ in range(1)
+               if g.heal(CF, "Tamsin", 100)["target"]["hp"] > 0)
+g.end_combat(CF)
+
+# what the player says about one game reaches the next one, and the Author who writes it
+g.add_feedback(CF, "The companions are flat.")
+g.set_setting_notes("friends-2", "Testland", "bleak")
+assert g.author_brief("friends-2")["player_feedback"][-1] == {"said_about": CF, "text": "The companions are flat."}
+g.add_feedback("friends-2", "Better.")
+fb = g.session_start("friends-2")["player_feedback"]
+assert fb[-1]["said_about"] == "this campaign" and fb[-1]["text"] == "Better." and fb[-2]["said_about"] == CF
+assert g.reviewer_brief(CF)["player_feedback"][-1]["text"] == "The companions are flat."    # its own come last
+g.archive_campaign(CF)
+assert any(f["said_about"] == CF for f in g.author_brief("friends-2")["player_feedback"])    # even once archived
+
 # surprise tables: no repeats until a table is used up; names come from the campaign's own list
 seen = set()
 for _ in range(10):
@@ -895,6 +953,7 @@ for _ in range(10):
 assert len(seen) == 30 and len(g.surprise(CJ, "complication", 2)["results"]) == 2    # table resets when empty
 assert " | " in g.surprise(CJ, "person")["results"][0]
 g.seal(CJ, "names", "Marsh folk:\n- Marsh: Ysolt Renn\n- Marsh: Dab Corrow\nGuild:\n- Guild: Tessaly Orn")
+assert g.surprise(CJ, "companion")["how_to_use"].startswith("A companion is already")
 assert g.surprise(CJ, "name", about="guild")["names"] == ["Tessaly Orn"]
 two = g.surprise(CJ, "name", 2)
 assert sorted(two["names"]) == ["Dab Corrow", "Ysolt Renn"] and "note" not in two

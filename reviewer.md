@@ -27,8 +27,11 @@ first, keeping only the last three sessions.
 - **Canon.** Did play or prep contradict the setting description, or the books on the lore shelf if
   the brief lists any (check with lore_search)? Note it, and do not deepen the contradiction in what
   you prepare next.
-- **Companions.** Did each companion act from their own wants at least once, or did they stand about
-  waiting for orders? Did one of them take a decision or a victory that should have been the player's?
+- **Companions.** Did they feel like friends at the table, or like staff? Quote the best thing each one
+  did or said. If you cannot find one, that is the finding. Did they start anything, talk to each other,
+  or go quiet in the fight? Could any of their lines have been said by one of the others? Did a joke come
+  back? Which of them did the player play along with, and which did they pass over? Did one of them take a
+  decision or a victory that should have been the player's?
 - **Reveals.** Did anything meant to be important fall flat because the player lacked the context to
   see why it mattered? Name it, and plan where the missing groundwork gets laid so it can land later.
 - **Real action.** Was any threat staged but never carried out? Did someone step in to spare the
@@ -60,6 +63,9 @@ first, keeping only the last three sessions.
 - The villain learns. Write what they now know about the player character and how they will adapt into
   the sealed entry `villain-moves`. Strike at something the player showed they care about.
 - For every character the player dealt with, update the card: attitude, and any new want or grievance.
+- For every companion, move their `project` on a step and change one of their `ties` for what happened.
+  If one fell flat, rework their `odd_thing` until it gives them something to do in every scene, keeping
+  what the player has seen of them. Save any joke the journal lacks as a `bit`.
 - Any named character the Narrator invented without a card gets one now.
 - Read `journal_this_session`. If the session record mentions things the journal lacks (a name, a
   promise, something witnessed), add them with journal_note so they are not lost. For every open
@@ -82,6 +88,7 @@ Rewrite the sealed entry `next-session`:
 - The opening scene, already in motion, picking up from where the session ended.
 - The two or three scenes most likely to happen, each with what is at stake.
 - Which consequence lands and when.
+- What each companion is up to when the session opens, and one short scene with no plot in it, for them.
 - One set piece. Tune it from the log: if the last fight never brought the character below half hit
   points, make this one harder, by better tactics and terrain before bigger numbers. If the character
   nearly died, vary the kind of pressure instead of easing it. Save any new creatures with full attack

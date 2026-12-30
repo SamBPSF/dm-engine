@@ -975,6 +975,8 @@ def creature_attack(campaign: str, attacker: str, target: str, attack_name: str 
         out["earlier_attack_applied"] = earlier
     if t["kind"] == "pc":
         out["tell_player"] = f"{a['name']} rolls {total} to hit."
+    if a["kind"] == "ally" and nat in (1, 20):
+        out["worth_remembering"] = COMPANION_DICE[nat]
     st = {"nat": nat, "total": total, "ac": ac, "mode": mode, "crit": crit, "used": []}
     if hit:
         options = _reaction_options(t, atk, st, [])
@@ -1156,7 +1158,7 @@ def _turn_block(campaign: str, e: dict, s: dict, out: dict) -> dict:
     if e["kind"] == "pc" and _get(campaign, "map", "map"):
         out["map"] = {k: v for k, v in battle_map(campaign)["map"].items() if k != "svg"}
         out["draw_grid"] = ("It is the player's turn. First report every turn taken since their last one, a "
-                            "line each. Then call map_view so the engine shows them the map (see "
+                            "line each, two for a companion. Then call map_view so the engine shows them the map (see "
                             "map.how_to_show). Then ask what they do.")
     if e["kind"] == "pc":
         notes = _turn_notes(campaign, e, s)
@@ -1176,9 +1178,12 @@ def _turn_block(campaign: str, e: dict, s: dict, out: dict) -> dict:
         out["instruction"] = (f"{e['name']} is {cannot[0]} and loses this turn. One line, then call next_turn.")
     elif e["kind"] == "ally":
         out["attacks_available"] = [a["name"] for a in e["attacks"]]
-        out["instruction"] = ("This is a companion, and you play them. Load their card if you have not. They act "
-                              "on what they want and fear, not on what is best for the player, and they do not "
-                              "wait to be told. Resolve attacks with creature_attack. One line of narration.")
+        out["instruction"] = ("This is a companion, and you play them as a friend at the table would. Load their "
+                              "card if you have not. They act on what they want and fear, not on what is best for "
+                              "the player, and they do not wait to be told. Resolve attacks with creature_attack. "
+                              "Two lines of narration: what the dice did, then something only they would do or "
+                              "shout.")
+        out["if_their_card_suggests_nothing"] = _rng.choice(FIGHT_BUSINESS)
     else:
         out["attacks_available"] = [a["name"] for a in e["attacks"]]
         if e.get("multiattack"):
@@ -3656,6 +3661,39 @@ CARD_REUSE = ("This card stays as shown unless you change it yourself. While you
               "not load it again this session. Load it again only if it is no longer in view.")
 
 
+# What a companion's card needs before the Narrator has anybody to play. The Author writes these (see Making
+# companions in author.md). A card from before they existed is finished by the Narrator, on first loading.
+COMPANION_FIELDS = {
+    "odd_thing": ("something strange they sincerely believe, insist on or are in the middle of, with a logic of "
+                  "its own. It changes what they do in a fight, at supper and at a graveside"),
+    "project": "what they are working on that has nothing to do with the adventure, in three or four steps",
+    "wrong_about": "something they are sure of that is not so, or a thing they believe they are good at",
+    "ties": ("what is going on right now between them and each of the others, the player character included, as "
+             "a name and a line for each"),
+    "when_it_is_bad": "the plain, kind, particular thing they do when a friend is hurt or it has all gone wrong",
+}
+
+
+def _is_companion(campaign: str, card: dict) -> bool:
+    e = _get(campaign, "entity", _slug(card["name"]))
+    return bool(e) and e["kind"] == "ally" and card.get("kind") != "faction"
+
+
+def _companions(campaign: str) -> list[dict]:
+    """The companions still alive, each with a couple of things for them to be up to this session."""
+    out = []
+    for e in _all(campaign, "entity").values():
+        card = _get(campaign, "card", e["id"])
+        if card and not e.get("dead") and _is_companion(campaign, card):
+            out.append({"name": card["name"], "up_to": _draw(campaign, "companion", 2)})
+    return out
+
+
+def _bits(campaign: str, limit: int = 12) -> list[str]:
+    """The running jokes, oldest first, as bare text: session_start has little room to spare."""
+    return [e["text"] for e in _journal(campaign) if e["kind"] == "bit"][-limit:]
+
+
 def get_card(campaign: str, name: str) -> dict:
     c = _get(campaign, "card", _slug(name))
     if c is None:
@@ -3671,6 +3709,20 @@ def get_card(campaign: str, name: str) -> dict:
         out["members"] = [f"{x['name']} ({x['attitude']})" for x in _members(campaign, c)]
         out["instruction"] = ("A group, not a person. Its attitude is where its members start, and how its "
                               "strangers treat the character.")
+    elif _is_companion(campaign, c):
+        out["instruction"] = ("Play them as a friend at the table would: see Companions in the playbook. The odd "
+                              "thing, the project and the ties show in every scene. The want sits underneath. Never "
+                              "state the secret outright or hint that there is one.")
+        if c.get("signature_line"):
+            out["signature_line_note"] = "The player has heard it by now. Do not say it again."
+        missing = {k: v for k, v in COMPANION_FIELDS.items() if not c.get(k)}
+        if missing:
+            out["unfinished"] = {
+                "why": ("This companion's card lacks the parts that make them somebody. Played from this they come "
+                        "out capable, wounded and dull. Before you voice them, make up what is missing so that it "
+                        "fits the rest of the card and everything the player has already seen of them, and save it "
+                        "with save_card. Say nothing about this to the player."),
+                "missing": missing}
     mem = [_jline(e) for e in _journal(campaign) if _about(e, c["name"])][-8:]
     if mem:
         out["remembers_from_play"] = mem
@@ -4741,6 +4793,7 @@ def author_brief(campaign: str, part: int = 1) -> dict:
         "last_session": m["last_summary"],
         "open_threads": m["open_threads"],
         "recent_events": recent_log(campaign, 60)["log"],
+        "player_feedback": _feedback(campaign) or "None yet.",
         "secrecy": "Nothing you read or write here may appear in your visible replies.",
     }, part, "author_brief")
 
@@ -4969,7 +5022,12 @@ def session_start(campaign: str) -> dict:
         "narrator_notes": ("Corrections from the last review are sealed under 'narrator-notes'. Open and "
                            "follow them before the first scene."
                            if _get(campaign, "sealed", "narrator-notes") else "None yet."),
-        "player_feedback": [f["text"] for f in _get(campaign, "feedback", "all", [])][-10:],
+        "companions": _companions(campaign),
+        "companions_note": ("Each is a friend at the table, not staff: see Companions in the playbook. up_to was "
+                            "picked by the engine for this session. Use one when a scene needs it, in their own "
+                            "way, or drop it for something better from their card."),
+        "bits": _bits(campaign),
+        "player_feedback": _feedback(campaign, 12),
         "review_status": ("The previous session was never reviewed, so consequences may be thin. Suggest "
                           "running the Reviewer after this session."
                           if m["session"] > 1 and m.get("last_reviewed", 0) < m["session"] - 1 else "Up to date."),
@@ -5009,6 +5067,22 @@ def add_feedback(campaign: str, text: str) -> dict:
     return {"saved": True, "feedback_on_file": len(f[-30:])}
 
 
+def _feedback(campaign: str, limit: int = 30) -> list[dict]:
+    """What the player has said about how their games feel: this campaign's notes last, after those from their
+    other campaigns. A complaint used to stay behind with the campaign it was made in, so the next one
+    repeated the mistake."""
+    others = []
+    for c in _campaign_names(include_hidden=True):
+        if c != campaign:
+            when = (_get(c, "setting", "notes") or {}).get("saved_at", 0)
+            others += [(when, i, c, f) for i, f in enumerate(_get(c, "feedback", "all", []))]
+    others.sort(key=lambda x: x[:2])
+    out = [{"said_about": c, "text": f["text"]} for _, _, c, f in others]
+    out += [{"said_about": "this campaign", "session": f["session"], "text": f["text"]}
+            for f in _get(campaign, "feedback", "all", [])]
+    return out[-limit:]
+
+
 def reviewer_brief(campaign: str, part: int = 1) -> dict:
     """Everything the Reviewer needs to judge the last session and prepare the next. A long brief comes in
     numbered parts; ask for the others by number."""
@@ -5035,7 +5109,7 @@ def reviewer_brief(campaign: str, part: int = 1) -> dict:
         "cast": [_card_summary(c) for c in _all(campaign, "card").values()],
         "cast_note": CAST_NOTE,
         "sealed_keys": sealed_index(campaign)["entries"],
-        "player_feedback": _get(campaign, "feedback", "all", []),
+        "player_feedback": _feedback(campaign),
         "journal_this_session": [_jline(e) for e in _journal(campaign) if e["session"] == m["session"]],
         "journal_open_items": _open_items(campaign, 20),
         "travel_map": _travel(campaign) if _travel(campaign)["places"] else "None yet.",
@@ -5067,7 +5141,7 @@ def recent_log(campaign: str, limit: int = 40) -> dict:
 # What has been established in play: names invented at the table, promises, debts, what someone saw.
 # The Narrator adds to it as scenes end. Characters' cards pull their own entries, so people remember.
 
-JOURNAL_KINDS = ("fact", "promise", "debt", "threat", "rumour")
+JOURNAL_KINDS = ("fact", "promise", "debt", "threat", "rumour", "bit")     # bit: a running joke
 _OPEN_KINDS = ("promise", "debt", "threat")
 
 
@@ -5077,7 +5151,7 @@ def _journal(campaign: str) -> list[dict]:
 
 def journal_note(campaign: str, notes: list[dict]) -> dict:
     """Record things established in play. Each note: text (one plain sentence), about (names of the
-    people, places or groups it concerns), kind (fact, promise, debt, threat or rumour), secret (true if
+    people, places or groups it concerns), kind (fact, promise, debt, threat, rumour or bit), secret (true if
     the player character does not know it), closes (the number of an open promise, debt or threat that
     this note settles)."""
     if isinstance(notes, dict):
@@ -5304,6 +5378,69 @@ SURPRISES: dict[str, list[str]] = {
         "a locked door found open, with nothing taken",
         "the smell of smoke with no fire",
     ],
+    "companion": [
+        "has bought something useless and is proud of the price",
+        "has a theory about the last strange thing that happened, and it is wrong",
+        "is losing a bet with another companion, and neither will say what the bet is",
+        "has given something in the party's luggage a name, and uses it",
+        "has made a friend here already and wants everyone to meet them",
+        "wants to know something about the character that has nothing to do with anything",
+        "has a worse plan and is fond of it",
+        "is wearing something that belongs to another companion, who has not noticed yet",
+        "has been keeping score of something nobody knew was being scored",
+        "is teaching another companion a skill that neither of them has",
+        "has cooked, and wants an honest opinion, and will not enjoy it",
+        "is not speaking to another companion, over something very small",
+        "has a present for someone and has chosen the wrong moment",
+        "is rehearsing a conversation with somebody who is not here",
+        "has picked up something the party did not need and now has to carry",
+        "wants everyone to stop and look at something ordinary, and is right that it is lovely",
+        "has misheard something and is acting on it",
+        "is telling a story the others have heard, and they keep correcting it",
+        "has noticed that someone in the party is not all right, and is being clumsy about it",
+        "has volunteered another companion for something",
+        "is working on their project out in the open, and needs a hand",
+        "has decided to be better at one thing, starting today",
+        "swears they have been here before, and has not",
+        "is having an argument with an object",
+        "is making a great deal of a small injury, or hiding a worse one",
+        "thinks the party should have a name, a rule or a song, and has a draft",
+        "is covering for another companion, badly",
+        "has taken against a harmless stranger",
+        "is practising being brave about the next part, out loud",
+        "has eaten something they should not have",
+        "has been writing it all down, and has got it wrong",
+        "owes somebody here a little money, from a visit they had not mentioned",
+        "admires something about the enemy, and will not let it go",
+        "has had to go back for something they left behind",
+        "has been trying to finish the same sentence since this morning",
+        "has swapped chores with another companion, and the deal is falling apart",
+        "is certain the character would look better in a hat",
+        "has saved the character the good seat, the last pastry or the dry blanket, and is pretending otherwise",
+    ],
+}
+
+# For a companion's turn in a fight, when nothing on their card fits the moment.
+FIGHT_BUSINESS = [
+    "They use something in the room that was never meant to be a weapon.",
+    "They shout advice at another companion, and it is bad advice.",
+    "They go to whoever is hurt worst, and complain about it all the way there.",
+    "They try the stupid idea they have been saving.",
+    "They talk to the enemy as if this were an ordinary conversation.",
+    "They do the sensible thing and are unbearable about it.",
+    "They try to finish what they were saying before the fight started.",
+    "They copy what the character just did, with mixed results.",
+    "They protect an object that nobody else cares about.",
+    "They call out something true and no help at all.",
+    "They apologise to somebody while hitting them.",
+    "They notice the one odd detail that everyone else has missed, and shout it.",
+    "They stay next to the person they like best, and pretend that it is tactics.",
+    "They say nothing at all, which is not like them.",
+]
+COMPANION_DICE = {
+    1: ("A companion's natural 1. Make it embarrassing and particular, not costly: the others will bring it up "
+        "for weeks. Save it with journal_note, kind bit."),
+    20: ("A companion's natural 20. They will never stop telling this one. Save it with journal_note, kind bit."),
 }
 
 _REACTIONS = [(4, "hostile: refuses, threatens or acts against the character"),
@@ -5325,8 +5462,20 @@ def _names_left(campaign: str) -> list[str]:
     return [n for n in names if n and not n.endswith(":") and n not in used]
 
 
+def _draw(campaign: str, kind: str, count: int) -> list[str]:
+    """Pick from a surprise table, with no repeats in a campaign until the table is used up."""
+    table = SURPRISES[kind]
+    used = _get(campaign, "surprise", kind, [])
+    fresh = [i for i in range(len(table)) if i not in used]
+    if len(fresh) < count:
+        used, fresh = [], list(range(len(table)))
+    picks = _rng.sample(fresh, count)
+    _put(campaign, "surprise", kind, used + picks)
+    return [table[i] for i in picks]
+
+
 def surprise(campaign: str, kind: str, count: int = 1, about: str = "") -> dict:
-    """Let the engine choose. kind: complication, twist, person, activity, omen, reaction or name.
+    """Let the engine choose. kind: complication, twist, person, activity, omen, companion, reaction or name.
     about: for reaction, the character whose attitude applies; for name, a culture or group to draw from."""
     kind = kind.lower().strip()
     count = max(1, min(int(count), 6))
@@ -5363,20 +5512,14 @@ def surprise(campaign: str, kind: str, count: int = 1, about: str = "") -> dict:
         return out
     if kind not in SURPRISES:
         raise GameError("kind must be one of: " + ", ".join(sorted(SURPRISES) + ["name", "reaction"]) + ".")
-    table = SURPRISES[kind]
-    used = _get(campaign, "surprise", kind, [])
-    fresh = [i for i in range(len(table)) if i not in used]
-    if len(fresh) < count:
-        used, fresh = [], list(range(len(table)))
-    picks = _rng.sample(fresh, count)
-    _put(campaign, "surprise", kind, used + picks)
-    results = [table[i] for i in picks]
+    results = _draw(campaign, kind, count)
     _log(campaign, "surprise", f"{kind}: " + " / ".join(results))
     how = {"complication": "Fit this to the scene and make it happen now. Do not swap it for something gentler.",
            "twist": "Build this into the adventure in the setting's own terms. It is a seed, not a script.",
            "person": "Manner | what they want right now. Give them a name from surprise('name') and a face.",
            "activity": "This is what they are doing when found. Let it shape how the meeting starts.",
-           "omen": "Show it once, plainly, without explaining it."}[kind]
+           "omen": "Show it once, plainly, without explaining it.",
+           "companion": "A companion is already in the middle of this when the player notices. Do it their way."}[kind]
     return {"kind": kind, "results": results, "how_to_use": how}
 
 
